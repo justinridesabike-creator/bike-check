@@ -125,7 +125,7 @@ textarea{width:100%;min-height:200px;font:13px/1.4 ui-monospace,Menlo,monospace;
 <script>
 {
 const $ = s => document.querySelector(s);
-const APP_VERSION = 1;
+const APP_VERSION = 2;
 const LS = { last: 'framegauge.last.v1', prefs: 'framegauge.prefs.v1' };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -137,11 +137,18 @@ const STEPS = [
   { k: 'ground', n: 'Ground under the front tyre', s: 'G' },
   { k: 'nose', n: 'Saddle tip (nose)', s: 'SN' },
   { k: 'tail', n: 'Saddle, highest point at the rear', s: 'SR' },
-  { k: 'bar', n: 'Handlebar centre, at the stem', s: 'H' },
-  { k: 'htTop', n: 'Head tube, top centre (steering axis)', s: 'HT' },
-  { k: 'htBot', n: 'Head tube, bottom centre (steering axis)', s: 'HB' },
-  { k: 'stTop', n: 'Seat tube, top centre', s: 'ST', opt: true },
+  { k: 'bar', n: 'Handlebar or base bar centre, at the stem', s: 'H' },
+  { k: 'htTop', n: 'Steering axis, top (top of headset)', s: 'HT' },
+  { k: 'htBot', n: 'Steering axis, bottom (fork crown)', s: 'HB' },
+  { k: 'pad', n: 'Forearm pad, middle of the support', s: 'P', tt: true },
+  { k: 'padFront', n: 'Forearm pad, front edge', s: 'PF', tt: true },
+  { k: 'extTip', n: 'Extensions, front tip (incl. shifters)', s: 'E', tt: true },
+  { k: 'extHigh', n: 'Extensions, highest (or lowest) point', s: 'EH', tt: true, opt: true, why: 'Only if it is further from the pad height than the tip' },
+  { k: 'stTop', n: 'Seat tube, top centre', s: 'ST', opt: true, why: 'For seat tube angle and length' },
 ];
+const steps = () => STEPS.filter(s => !s.tt || (S.tt && (disc() === 'road' || disc() === 'track')));
+// Art. 1.3.023 time trial limits by rider height category: E = extension reach, H = extension height.
+const HCAT = { 1: { n: 'Under 180 cm', E: 800, H: 100 }, 2: { n: '180–189.9 cm', E: 830, H: 120 }, 3: { n: '190 cm or taller', E: 850, H: 140 } };
 const TOOLS = {
   frame: { n: 'UCI points', ic: '<path d="M5 17l5-9h8l-4 9zM10 8L8 5M18 8l1-3"/><circle cx="5" cy="17" r="2.5"/><circle cx="19" cy="17" r="2.5"/>' },
   length: { n: 'Length', need: 2, ic: '<path d="M4 18L20 6M3 15l3 4M18 3l3 4"/>', hint: ['Tap the start point', 'Tap the end point'] },
@@ -156,7 +163,7 @@ const YEL = '#facc15';
 const DISC = { road: 'Road', cx: 'Cyclo-cross', track: 'Track', mtb: 'MTB' };
 
 // ---------- state ----------
-const blank = () => ({ name: '', geo: {}, items: [], scale: null, level: null, disc: null, tt: false, exempt: false });
+const blank = () => ({ name: '', geo: {}, items: [], scale: null, level: null, disc: null, tt: false, exempt: false, hcat: 1, hclaim: false });
 let S = blank(), pending = [], tool = 'frame', geoTarget = null, sel = null;
 let img = null, iw = 0, ih = 0, imgBuf = null, imgType = 'image/jpeg', thumb = '', projId = null, created = 0;
 let undoStack = [];
@@ -240,8 +247,10 @@ function checks() {
     const shown = unit === 'deg' ? fmtDeg(val) : k ? fmtLen(val / k) : '';
     out.push({ art, n, note, st, v: shown, lim: lim + (unit === 'deg' ? '°' : ' mm') });
   };
-  add('1.3.013', 'Saddle tip behind BB', ['bb', 'nose'], () => mm(al(sub(g.bb, g.nose))), S.exempt ? 0 : 50, null, 'mm',
-    S.exempt ? 'Morphological exemption: tip may come forward to the BB vertical, never past it' : 'Tip of saddle to the vertical through the BB spindle');
+  const tt = S.tt && D !== 'mtb' && D !== 'cx', sx = S.exempt && !(tt && S.hclaim);
+  add(tt ? '1.3.013/023' : '1.3.013', 'Saddle tip behind BB (S)', ['bb', 'nose'], () => mm(al(sub(g.bb, g.nose))), sx ? 0 : 50, null, 'mm',
+    sx ? 'Morphological exemption: tip may come forward to the BB vertical, never past it'
+      : S.exempt && tt && S.hclaim ? 'Saddle exemption can\'t be combined with a height-category extension exemption' : 'Tip of saddle to the vertical through the BB spindle');
   add('1.3.014', 'Saddle angle', ['nose', 'tail'], () => { const v = sub(g.nose, g.tail); return Math.atan2(Math.abs(up(v)), Math.abs(al(v))) * DEG; }, null, 9, 'deg',
     'Plane through the highest points front and rear, up or down');
   add('1.3.014', 'Saddle length', ['nose', 'tail'], () => mm(dist(g.nose, g.tail)), 235, 305, 'mm', '24–30 cm with 5 mm tolerance. Mark the rear point at the very back to use this');
@@ -251,7 +260,7 @@ function checks() {
   add('1.3.018', 'Front wheel diameter', ['front', 'ground'], () => mm(2 * up(sub(g.front, g.ground))), 550, 700, 'mm', 'Including tyre: twice axle height above the ground');
   add('1.3.012', 'Overall length (approx.)', ['rear', 'front', 'ground'], () => mm(dist(g.rear, g.front) + 2 * up(sub(g.front, g.ground))), null, 1850, 'mm',
     'Wheelbase plus one wheel diameter; measure by hand if close');
-  if (!S.tt && D !== 'mtb') {
+  if (D !== 'mtb') {
     add('1.3.022', 'Bars below saddle support', ['nose', 'tail', 'bar'], () => mm(up(sub({ x: (g.nose.x + g.tail.x) / 2, y: (g.nose.y + g.tail.y) / 2 }, g.bar))), 0, null, 'mm',
       'Height of saddle (mid-point of the two marks) above the bar centre');
     add('1.3.022', 'Bars above wheel top − 100 mm', ['bar', 'front', 'ground'], () => mm(up(sub(g.bar, g.ground)) - 2 * up(sub(g.front, g.ground)) + 100), 0, null, 'mm',
@@ -262,6 +271,15 @@ function checks() {
     }, 0, null, 'mm', 'Bar centre in front of the steerer axis, at bar height');
     add('1.3.022', 'Bars within 100 mm of front axle', ['bar', 'front'], () => mm(100 - al(sub(g.bar, g.front))), 0, null, 'mm',
       'Room left before the vertical 100 mm ahead of the front axle');
+  }
+  if (tt) {
+    const c = HCAT[S.hcat] || HCAT[1], Emax = S.hclaim ? c.E : 750;
+    add('1.3.023', 'Extension reach (E)', ['bb', 'extTip'], () => mm(al(sub(g.extTip, g.bb))), null, Emax, 'mm',
+      `BB vertical to the extension tip. ${S.hclaim ? 'Height category ' + S.hcat + ' exemption' : 'Default limit: no height exemption claimed'}`);
+    add('1.3.023', 'Extension height (H)', ['pad', 'extTip'], () => k ? Math.max(...[g.extTip, g.extHigh].filter(Boolean).map(q => Math.abs(mm(up(sub(q, g.pad)))))) : null, null, c.H, 'mm',
+      `Middle of the forearm pad to the highest or lowest point of the extensions (category ${S.hcat})`);
+    add('1.3.023', 'Pad front to extension tip', ['padFront', 'extTip'], () => mm(al(sub(g.extTip, g.padFront))), 180, null, 'mm',
+      'Horizontal, front of the forearm pad to the extension tip');
   }
   return out;
 }
@@ -342,7 +360,13 @@ function overlay(c, T, k) {
   if (g.bb) seg(c, along(g.bb, H.u, -span), along(g.bb, H.u, span), 'rgba(250,204,21,.65)', k, true, 1.5);
   if (g.ground) seg(c, along(g.ground, H.h, -span), along(g.ground, H.h, span), 'rgba(94,234,212,.7)', k, true, 1.5);
   const k2 = mmPerPx();
-  if (g.front && k2 && !S.tt && disc() !== 'mtb') { const p = { x: g.front.x + H.h.x * 100 / k2, y: g.front.y + H.h.y * 100 / k2 }; seg(c, along(p, H.u, -span), along(p, H.u, span), 'rgba(244,114,182,.6)', k, true, 1.5); }
+  if (g.front && k2 && disc() !== 'mtb') { const p = { x: g.front.x + H.h.x * 100 / k2, y: g.front.y + H.h.y * 100 / k2 }; seg(c, along(p, H.u, -span), along(p, H.u, span), 'rgba(244,114,182,.6)', k, true, 1.5); }
+  if (g.bb && k2 && S.tt && (disc() === 'road' || disc() === 'track')) {
+    const E = S.hclaim ? (HCAT[S.hcat] || HCAT[1]).E : 750, p = { x: g.bb.x + H.h.x * E / k2, y: g.bb.y + H.h.y * E / k2 };
+    seg(c, along(p, H.u, -span), along(p, H.u, span), 'rgba(251,146,60,.75)', k, true, 1.5);
+    const q = T(p); pill(c, 'E max ' + E, q.x, T(g.bb).y - 60 * k, '#fb923c', k);
+  }
+  if (G.pad && G.extTip) seg(c, G.pad, G.extTip, YEL, k);
   if (g.htTop && g.htBot) {
     const d = sub(g.htTop, g.htBot), l = len(d), u = { x: d.x / l, y: d.y / l };
     seg(c, along(g.htBot, u, -l * 4), along(g.htTop, u, l * 1.5), 'rgba(250,204,21,.55)', k, true, 1.5);
@@ -416,7 +440,7 @@ function hit(p, pen) {
   for (const q of allPts()) { const s = Tscreen(q), d = Math.hypot(s.x - p.x, s.y - p.y); if (d < bd) { bd = d; best = q; } }
   return best;
 }
-function nextStep() { const st = STEPS.find(s => !s.opt && !S.geo[s.k]); return st ? st.k : null; }
+function nextStep() { const st = steps().find(s => !s.opt && !S.geo[s.k]); return st ? st.k : null; }
 function canPlace() { return tool === 'frame' ? !!(geoTarget || nextStep()) : !!TOOLS[tool]; }
 function place(ip) {
   const p = { x: ip.x, y: ip.y };
@@ -534,8 +558,12 @@ function renderPanel() {
   P.innerHTML = `
   <section>
     <div class="seg" id="disc">${Object.entries(DISC).map(([k, t]) => `<button data-d="${k}" class="${D === k ? 'on' : ''}">${t}</button>`).join('')}</div>
-    ${D !== 'mtb' ? `<label class="ck"><input type="checkbox" id="tt" ${S.tt ? 'checked' : ''}> Time trial bike (skips the 1.3.022 bar checks)</label>
-    <label class="ck"><input type="checkbox" id="exempt" ${S.exempt ? 'checked' : ''}> Saddle exemption granted (1.3.013)</label>` : ''}
+    ${D === 'road' || D === 'track' ? `<label class="ck"><input type="checkbox" id="tt" ${S.tt ? 'checked' : ''}> Time trial bike with extensions (1.3.023)</label>` : ''}
+    ${S.tt && (D === 'road' || D === 'track') ? `<p class="muted" style="margin:10px 0 4px">Rider height category</p>
+    <div class="seg" id="hcat">${Object.entries(HCAT).map(([k, c]) => `<button data-hc="${k}" class="${+S.hcat === +k ? 'on' : ''}">${c.n}</button>`).join('')}</div>
+    <label class="ck"><input type="checkbox" id="hclaim" ${S.hclaim ? 'checked' : ''}> Rider claims the height-category reach (else E max 750 mm)</label>` : ''}
+    ${D !== 'mtb' ? `<label class="ck"><input type="checkbox" id="exempt" ${S.exempt ? 'checked' : ''}> Saddle exemption granted (1.3.013)</label>` : ''}
+    ${scaleWarning()}
     <div class="verdict ${v}">${vt}${vs ? `<small>${vs}</small>` : ''}</div>
     ${sc ? '' : `<div class="verdict v-warn" style="font-size:15px">No scale yet: angles work, lengths need one.<small><button class="btn sm" id="setscale" style="margin-top:6px">Set scale</button></small></div>`}
   </section>
@@ -545,8 +573,8 @@ function renderPanel() {
     <p class="muted" style="margin:10px 0 0">PASS / FAIL need a clear ${MARGIN.mm} mm or ${MARGIN.deg}° from the limit; anything closer says CHECK. Limits: UCI Clarification Guide of the Technical Regulation, 1 Feb 2025.</p>
   </section>
   <section><h3>Points<span class="sp"></span><button class="btn sm" id="ptsTool">${tool === 'frame' ? 'Marking' : 'Mark points'}</button></h3>
-    ${STEPS.map(s => `<div class="row step ${S.geo[s.k] ? 'done' : ''} ${next === s.k ? 'next' : ''}" data-step="${s.k}">
-      <div class="dot">${s.s}</div><div class="l"><b>${s.n}</b>${s.opt ? '<span>Optional: for seat tube angle and length</span>' : ''}</div>
+    ${steps().map(s => `<div class="row step ${S.geo[s.k] ? 'done' : ''} ${next === s.k ? 'next' : ''}" data-step="${s.k}">
+      <div class="dot">${s.s}</div><div class="l"><b>${s.n}</b>${s.opt ? `<span>Optional: ${s.why}</span>` : s.k === 'htTop' ? '<span>Mark the two axis points as far apart as you can</span>' : ''}</div>
       ${S.geo[s.k] ? `<button class="btn sm" data-clr="${s.k}" aria-label="Clear ${s.n}">Clear</button>` : ''}</div>`).join('')}
   </section>
   <section><h3>Frame geometry</h3>
@@ -564,11 +592,19 @@ function renderPanel() {
     <div class="btns"><button class="btn sm" id="copy">Copy results</button></div>
   </section>`;
 }
+// A wrong scale (wrong unit, or a tape away from the bike's plane) shows up as an impossible wheel size.
+function scaleWarning() {
+  const g = S.geo, k = mmPerPx(); if (!k || !g.front || !g.ground) return '';
+  const d = 2 * dot(sub(g.front, g.ground), horiz().u) * k;
+  if (d > 450 && d < 800) return '';
+  return `<div class="verdict v-fail" style="font-size:15px">Scale looks wrong: the front wheel measures ${fmtLen(d / k)} across.<small>A road wheel is about 670 mm. Check the unit (mm / cm) and that the tape is against the bike, not in front of it. <button class="btn sm" id="editScale2" style="margin-top:6px">Edit scale</button></small></div>`;
+}
 function savedSection() { return `<section><h3>Saved bikes</h3><div id="savedList" class="muted">Loading…</div></section>`; }
 $('#panel').addEventListener('click', e => {
   const b = e.target.closest('button,[data-step],[data-sel]'); if (!b) return;
   const d = b.dataset;
   if (d.d) { pushUndo(); S.disc = d.d; prefs.disc = d.d; savePrefs(); changed(); }
+  else if (d.hc) { pushUndo(); S.hcat = +d.hc; changed(); }
   else if (d.clr) { pushUndo(); delete S.geo[d.clr]; tool = 'frame'; geoTarget = d.clr; renderTools(); changed(); }
   else if (d.step) { tool = 'frame'; pending = []; geoTarget = d.step; renderTools(); changed(); }
   else if (d.del) { pushUndo(); S.items = S.items.filter(i => i.id !== d.del); changed(); }
@@ -583,13 +619,13 @@ $('#panel').addEventListener('click', e => {
   else if (d.rm) removeProject(d.rm);
   else if (b.id === 'setscale') { tool = 'scale'; pending = []; renderTools(); changed(); }
   else if (b.id === 'ptsTool') { tool = 'frame'; pending = []; renderTools(); changed(); }
-  else if (b.id === 'editScale') scaleDialog(S.scale.pts, true, S.scale.mm);
+  else if (b.id === 'editScale' || b.id === 'editScale2') scaleDialog(S.scale.pts, true, S.scale.mm);
   else if (b.id === 'delScale') { pushUndo(); S.scale = null; changed(); }
   else if (b.id === 'delLevel') { pushUndo(); S.level = null; changed(); }
   else if (b.id === 'copy') copyResults();
 });
 $('#panel').addEventListener('change', e => {
-  if (e.target.id === 'tt' || e.target.id === 'exempt') { pushUndo(); S[e.target.id] = e.target.checked; changed(); }
+  if (['tt', 'exempt', 'hclaim'].includes(e.target.id)) { pushUndo(); S[e.target.id] = e.target.checked; changed(); }
 });
 
 function changed() {
@@ -612,13 +648,14 @@ function ask(msg, ok) {
   });
 }
 function scaleDialog(pts, fromItem, mm) {
-  const f = { mm: 1, cm: 10, in: 25.4 }[prefs.unit];
+  const F = { mm: 1, cm: 10, in: 25.4 }; let u = prefs.unit, f = F[u];
   openModal(`<h2>How long is this?</h2>
-    <p class="muted">Enter the real length between the two scale points. Best: a tape measure held flat against the frame, in the same plane as the bike.</p>
-    <div style="display:flex;gap:8px"><input class="inp" id="sLen" type="number" inputmode="decimal" step="any" placeholder="e.g. ${prefs.unit === 'in' ? '20' : prefs.unit === 'cm' ? '50' : '500'}" value="${mm ? +(mm / f).toFixed(2) : ''}">
-    <span class="btn" style="pointer-events:none">${prefs.unit}</span></div>
+    <p class="muted">Enter the real length between the two scale points, and check the unit. The tape must be in the same plane as the bike (held against the frame or wheels): a tape on the floor in front of the bike is closer to the camera and makes every length too short.</p>
+    <div style="display:flex;gap:8px"><input class="inp" id="sLen" type="number" inputmode="decimal" step="any" placeholder="e.g. ${u === 'in' ? '20' : u === 'cm' ? '50' : '500'}" value="${mm ? +(mm / f).toFixed(2) : ''}">
+    <div class="seg" id="sU" style="flex:none">${Object.keys(F).map(x => `<button data-su="${x}" class="${x === u ? 'on' : ''}">${x}</button>`).join('')}</div></div>
     <div class="btns"><button class="btn" id="sNo">Cancel</button><button class="btn primary" id="sOk">Set scale</button></div>`);
   const inp = $('#sLen'); setTimeout(() => inp.focus(), 50);
+  $('#sU').onclick = e => { const b = e.target.closest('[data-su]'); if (!b) return; u = b.dataset.su; f = F[u]; $('#sU').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
   const ok = () => {
     const v = parseFloat(inp.value); if (!(v > 0)) { inp.focus(); return; }
     if (fromItem) pushUndo();
@@ -643,6 +680,7 @@ function tips() {
     <li><b>Bike upright</b> on level ground, wheels in line, front wheel straight, cranks horizontal.</li>
     <li><b>Scale in the bike's plane.</b> Hold a tape measure flat along the frame or the wheelbase, and tap its marks with <b>Scale</b>. A tape further from or closer to the camera than the frame gives the wrong scale.</li>
     <li><b>Ground and level.</b> The app takes horizontal from the axle line. If the wheels are different sizes or the floor slopes, use <b>Level</b> on a true horizontal.</li>
+    <li><b>Time trial bikes:</b> shoot with the extensions level and the cranks horizontal, and mark the extension tip including any shifters.</li>
     <li><b>Zoom in to mark.</b> Pinch to zoom and use the magnifier; drag a point to nudge it.</li>
     <li>Expect roughly ±5 mm and ±0.5° with a good photo. Anything close to a limit says CHECK: confirm it with the jig.</li></ul>
     <div class="btns"><button class="btn primary" id="tOk">Got it</button></div>`);
@@ -652,7 +690,7 @@ $('#tips1').onclick = tips;
 
 // ---------- results text + image ----------
 function resultLines() {
-  const L = [`${S.name || 'Bike'} · ${DISC[disc()]}${S.tt ? ' (TT)' : ''} · ${new Date().toLocaleString()}`];
+  const L = [`${S.name || 'Bike'} · ${DISC[disc()]}${S.tt ? ` (TT, height category ${S.hcat}${S.hclaim ? ', exemption claimed' : ''})` : ''} · ${new Date().toLocaleString()}`];
   if (disc() === 'mtb') L.push('MTB: UCI 1.3.012–1.3.025 dimensions do not apply (Art. 1.3.011); reference only.');
   checks().forEach(c => L.push(`${({ pass: 'PASS ', warn: 'CHECK', fail: 'FAIL ', none: '  –  ' })[c.st]}  ${c.art}  ${c.n}: ${c.v}${c.lim ? ' (' + c.lim + ')' : ''}`));
   const g = geometry(); if (g.length) { L.push('Geometry:'); g.forEach(([a, b]) => L.push(`  ${a}: ${b}`)); }
