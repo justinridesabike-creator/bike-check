@@ -125,7 +125,7 @@ textarea{width:100%;min-height:200px;font:13px/1.4 ui-monospace,Menlo,monospace;
 <script>
 {
 const $ = s => document.querySelector(s);
-const APP_VERSION = 5;
+const APP_VERSION = 6;
 const LS = { last: 'framegauge.last.v1', prefs: 'framegauge.prefs.v1' };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -135,6 +135,7 @@ const STEPS = [
   { k: 'front', n: 'Front axle centre', s: 'F' },
   { k: 'bb', n: 'Bottom bracket centre', s: 'BB' },
   { k: 'ground', n: 'Ground under the front tyre', s: 'G' },
+  { k: 'tyreFront', n: 'Front tyre, front edge level with the axle', s: 'FT', opt: true, why: 'Measures the wheel from its width and corrects heights for camera tilt' },
   { k: 'nose', n: 'Saddle tip (nose)', s: 'SN' },
   { k: 'tail', n: 'Saddle, highest point at the rear', s: 'SR' },
   { k: 'bar', n: 'Handlebar or base bar centre, at the stem', s: 'H' },
@@ -159,6 +160,7 @@ const TOOLS = {
   tilt: { n: 'Tilt', need: 2, ic: '<path d="M3 19h18M5 19L19 7"/><path d="M12 19a7 7 0 0 0-1.5-4.2"/>', hint: ['Tap one end of the line', 'Tap the other end: its angle from level'] },
   circle: { n: 'Circle', need: 3, ic: '<circle cx="12" cy="12" r="8"/><path d="M12 12h8"/>', hint: ['Tap 3 points round the edge', 'Tap a second point on the edge', 'Tap a third point on the edge'] },
   level: { n: 'Level', need: 2, ic: '<rect x="3" y="9" width="18" height="6" rx="2"/><circle cx="12" cy="12" r="1.6"/>', hint: ['Tap a point on the ground', 'Tap a second point on the ground: this sets level'] },
+  vertical: { n: 'Vertical', need: 2, ic: '<path d="M12 3v18M8 6l4-3 4 3M8 18l4 3 4-3"/>', hint: ['Tap the top of something truly vertical (jig post, column)', 'Tap the bottom of it'] },
   scale: { n: 'Scale', need: 2, ic: '<rect x="3" y="8" width="18" height="8" rx="1"/><path d="M7 8v3M11 8v4M15 8v3M19 8v4"/>', hint: ['Tap one end of a known length (tape measure)', 'Tap the other end'] },
 };
 const PALETTE = ['#22d3ee', '#f472b6', '#a3e635', '#fb923c', '#c084fc', '#60a5fa'];
@@ -166,7 +168,7 @@ const YEL = '#facc15';
 const DISC = { road: 'Road', cx: 'Cyclo-cross', track: 'Track', mtb: 'MTB' };
 
 // ---------- state ----------
-const blank = () => ({ name: '', geo: {}, items: [], scale: null, level: null, disc: null, tt: false, exempt: false, hcat: 1, hclaim: false });
+const blank = () => ({ name: '', geo: {}, items: [], scale: null, level: null, verts: [], disc: null, tt: false, exempt: false, hcat: 1, hclaim: false });
 let S = blank(), pending = [], tool = 'frame', geoTarget = null, sel = null;
 let img = null, iw = 0, ih = 0, imgBuf = null, imgType = 'image/jpeg', thumb = '', projId = null, created = 0;
 let undoStack = [];
@@ -188,19 +190,58 @@ const dot = (a, b) => a.x * b.x + a.y * b.y;
 const len = v => Math.hypot(v.x, v.y);
 const dist = (a, b) => len(sub(a, b));
 const DEG = 180 / Math.PI;
-const mmPerPx = () => S.scale ? S.scale.mm / Math.max(1e-6, dist(S.scale.pts[0], S.scale.pts[1])) : null;
-// Level: the Level line if set, otherwise the line through both axles, otherwise the photo's edge.
-// h points forward (rear axle to front axle), u points up.
-function horiz() {
+// Measurement space. Every point is mapped through W.M() before measuring: x = forward (rear axle to front
+// axle), y = up. Without vertical references this is the photo turned so the axle line (or Level line) is
+// horizontal. With two marked true verticals it also removes camera tilt: the point where the verticals meet in
+// the photo (their vanishing point) is sent to infinity, so verticals become parallel and horizontal distances
+// agree at every height. The optional front-tyre point then sets the vertical scale so the wheel is round.
+const unitV = v => { const l = len(v) || 1; return { x: v.x / l, y: v.y / l }; };
+function frameW() {
+  const g = S.geo, cx = iw / 2, cy = ih / 2, s = Math.max(iw, ih) || 1;
+  const nrm = p => ({ x: (p.x - cx) / s, y: (p.y - cy) / s });
+  const verts = (S.verts || []).filter(v => dist(v.pts[0], v.pts[1]) > 2);
+  let hRaw = { x: 1, y: 0 };
+  if (S.level) hRaw = sub(S.level.pts[1], S.level.pts[0]); else if (g.rear && g.front) hRaw = sub(g.front, g.rear);
+  let l = null, bad = false;
+  if (verts.length >= 2) {
+    const hom = p => { const q = nrm(p); return [q.x, q.y, 1]; };
+    const cr = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const vp = cr(cr(hom(verts[0].pts[0]), hom(verts[0].pts[1])), cr(hom(verts[1].pts[0]), hom(verts[1].pts[1])));
+    const L = cr(vp, [hRaw.x, hRaw.y, 0]);
+    if (Math.abs(L[2]) > 1e-12) {
+      l = [L[0] / L[2], L[1] / L[2]];
+      // The vanishing line must stay well outside the photo, or the verticals were marked badly.
+      const corner = [[0, 0], [iw, 0], [iw, ih], [0, ih]].map(([x, y]) => nrm({ x, y }));
+      if (corner.some(q => l[0] * q.x + l[1] * q.y + 1 < 0.2)) { l = null; bad = true; }
+    }
+  }
+  const R = p => { const q = nrm(p); if (!l) return q; const w = l[0] * q.x + l[1] * q.y + 1; return { x: q.x / w, y: q.y / w }; };
+  const Rinv = r => { let x = r.x, y = r.y; if (l) { const w = 1 - l[0] * x - l[1] * y; if (w <= 0.05) return null; x /= w; y /= w; } return { x: x * s + cx, y: y * s + cy }; };
   let h = { x: 1, y: 0 }, src = 'photo edge';
-  if (S.level) { h = sub(S.level.pts[1], S.level.pts[0]); src = 'Level line'; }
-  else if (S.geo.rear && S.geo.front) { h = sub(S.geo.front, S.geo.rear); src = 'axle line'; }
-  const l = len(h) || 1; h = { x: h.x / l, y: h.y / l };
-  if (S.geo.rear && S.geo.front && dot(h, sub(S.geo.front, S.geo.rear)) < 0) h = { x: -h.x, y: -h.y };
-  else if (!(S.geo.rear && S.geo.front) && h.x < 0) h = { x: -h.x, y: -h.y };
-  let u = { x: h.y, y: -h.x }; if (u.y > 0) u = { x: -u.x, y: -u.y };
-  return { h, u, src };
+  if (S.level) { h = sub(R(S.level.pts[1]), R(S.level.pts[0])); src = 'Level line'; }
+  else if (g.rear && g.front) { h = sub(R(g.front), R(g.rear)); src = 'axle line'; }
+  h = unitV(h);
+  if (g.rear && g.front ? dot(h, sub(R(g.front), R(g.rear))) < 0 : h.x < 0) h = { x: -h.x, y: -h.y };
+  let v, vsrc = '';
+  if (verts.length) {
+    v = { x: 0, y: 0 };
+    for (const ln of verts) { let d = unitV(sub(R(ln.pts[1]), R(ln.pts[0]))); if (d.y > 0) d = { x: -d.x, y: -d.y }; v = { x: v.x + d.x, y: v.y + d.y }; }
+    v = unitV(v); vsrc = verts.length >= 2 ? (l ? 'tilt corrected' : bad ? 'verticals ignored: check them' : 'verticals parallel') : 'vertical from 1 line';
+    if (bad) { v = { x: h.y, y: -h.x }; if (v.y > 0) v = { x: -v.x, y: -v.y }; }
+  } else { v = { x: h.y, y: -h.x }; if (v.y > 0) v = { x: -v.x, y: -v.y }; }
+  const det = h.x * v.y - h.y * v.x;
+  const M0 = p => { const r = R(p); return { x: (r.x * v.y - r.y * v.x) / det * s, y: (h.x * r.y - h.y * r.x) / det * s }; };
+  let asp = 1;
+  if (g.tyreFront && g.front && g.ground) {
+    const rh = Math.abs(M0(g.tyreFront).x - M0(g.front).x), rv = M0(g.front).y - M0(g.ground).y;
+    if (rh > 0 && rv > 0) asp = Math.max(0.8, Math.min(1.25, rh / rv));
+  }
+  const M = p => { const m = M0(p); return { x: m.x, y: m.y * asp }; };
+  const Minv = m => { const a = m.x / s, b = m.y / asp / s; return Rinv({ x: a * h.x + b * v.x, y: a * h.y + b * v.y }); };
+  return { M, Minv, src, vsrc, asp, persp: !!l };
 }
+const mapGeo = W => { const o = {}; for (const k in S.geo) o[k] = W.M(S.geo[k]); return o; };
+const mmPerPx = () => { if (!S.scale) return null; const W = frameW(); return S.scale.mm / Math.max(1e-6, dist(W.M(S.scale.pts[0]), W.M(S.scale.pts[1]))); };
 function circ(a, b, c) {
   const d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
   if (Math.abs(d) < 1e-6) return null;
@@ -218,13 +259,13 @@ function fmtLen(px, signed) {
 }
 const fmtDeg = d => d.toFixed(1) + '°';
 function itemValue(it) {
-  const p = it.pts;
+  const W = frameW(), p = it.pts.map(W.M);
   if (it.type === 'length') return fmtLen(dist(p[0], p[1]));
   if (it.type === 'angle') {
     const a = sub(p[0], p[1]), b = sub(p[2], p[1]);
     return fmtDeg(Math.acos(Math.max(-1, Math.min(1, dot(a, b) / (len(a) * len(b) || 1)))) * DEG);
   }
-  if (it.type === 'tilt') { const H = horiz(), v = sub(p[1], p[0]); return fmtDeg(Math.atan2(Math.abs(dot(v, H.u)), Math.abs(dot(v, H.h))) * DEG); }
+  if (it.type === 'tilt') { const v = sub(p[1], p[0]); return fmtDeg(Math.atan2(Math.abs(v.y), Math.abs(v.x)) * DEG); }
   if (it.type === 'circle') { const c = circ(...p); return c ? 'Ø ' + fmtLen(2 * c.r) : '–'; }
   return '';
 }
@@ -232,9 +273,9 @@ function itemValue(it) {
 // ---------- UCI checks (Clarification Guide of the UCI Technical Regulation, 1 Feb 2025) ----------
 // Photo measurements carry error, so a value within MARGIN of a limit is "Check by hand", not pass/fail.
 const MARGIN = { mm: 8, deg: 1 };
+const midP = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 function checks() {
-  const g = S.geo, H = horiz(), k = mmPerPx();
-  const al = v => dot(v, H.h), up = v => dot(v, H.u);
+  const W = frameW(), g = mapGeo(W), k = mmPerPx();
   const mm = px => k ? px * k : null;
   const D = disc(), out = [];
   const add = (art, n, need, fn, lo, hi, unit, note) => {
@@ -251,69 +292,70 @@ function checks() {
     out.push({ art, n, note, st, v: shown, lim: lim + (unit === 'deg' ? '°' : ' mm') });
   };
   const tt = S.tt && D !== 'mtb' && D !== 'cx', sx = S.exempt && !(tt && S.hclaim);
-  add(tt ? '1.3.013/023' : '1.3.013', 'Saddle tip behind BB (S)', ['bb', 'nose'], () => mm(al(sub(g.bb, g.nose))), sx ? 0 : 50, null, 'mm',
+  add(tt ? '1.3.013/023' : '1.3.013', 'Saddle tip behind BB (S)', ['bb', 'nose'], () => mm(g.bb.x - g.nose.x), sx ? 0 : 50, null, 'mm',
     sx ? 'Morphological exemption: tip may come forward to the BB vertical, never past it'
       : S.exempt && tt && S.hclaim ? 'Saddle exemption can\'t be combined with a height-category extension exemption' : 'Tip of saddle to the vertical through the BB spindle');
-  add('1.3.014', 'Saddle angle', ['nose', 'tail'], () => { const v = sub(g.nose, g.tail); return Math.atan2(Math.abs(up(v)), Math.abs(al(v))) * DEG; }, null, 9, 'deg',
+  add('1.3.014', 'Saddle angle', ['nose', 'tail'], () => { const v = sub(g.nose, g.tail); return Math.atan2(Math.abs(v.y), Math.abs(v.x)) * DEG; }, null, 9, 'deg',
     'Plane through the highest points front and rear, up or down');
   add('1.3.014', 'Saddle length', ['nose', 'tail'], () => mm(dist(g.nose, g.tail)), 235, 305, 'mm', '24–30 cm with 5 mm tolerance. Mark the rear point at the very back to use this');
-  add('1.3.015', 'Bottom bracket height', ['bb', 'ground'], () => mm(up(sub(g.bb, g.ground))), 240, 300, 'mm', 'BB spindle to the ground');
-  add('1.3.016', 'BB to front axle', ['bb', 'front'], () => mm(al(sub(g.front, g.bb))), 540, 650, 'mm', 'Horizontal, from the vertical through the BB');
-  add('1.3.016', 'BB to rear axle', ['bb', 'rear'], () => mm(al(sub(g.bb, g.rear))), 350, 500, 'mm', 'Horizontal, from the vertical through the BB');
-  add('1.3.018', 'Front wheel diameter', ['front', 'ground'], () => mm(2 * up(sub(g.front, g.ground))), 550, 700, 'mm', 'Including tyre: twice axle height above the ground');
-  add('1.3.012', 'Overall length (approx.)', ['rear', 'front', 'ground'], () => mm(dist(g.rear, g.front) + 2 * up(sub(g.front, g.ground))), null, 1850, 'mm',
+  add('1.3.015', 'Bottom bracket height', ['bb', 'ground'], () => mm(g.bb.y - g.ground.y), 240, 300, 'mm', 'BB spindle to the ground');
+  add('1.3.016', 'BB to front axle', ['bb', 'front'], () => mm(g.front.x - g.bb.x), 540, 650, 'mm', 'Horizontal, from the vertical through the BB');
+  add('1.3.016', 'BB to rear axle', ['bb', 'rear'], () => mm(g.bb.x - g.rear.x), 350, 500, 'mm', 'Horizontal, from the vertical through the BB');
+  add('1.3.018', 'Front wheel diameter', ['front', 'ground'], () => mm(g.tyreFront ? 2 * Math.abs(g.tyreFront.x - g.front.x) : 2 * (g.front.y - g.ground.y)), 550, 700, 'mm',
+    g.tyreFront ? 'Including tyre: twice the axle to the front of the tyre' : 'Including tyre: twice axle height above the ground');
+  add('1.3.012', 'Overall length (approx.)', ['rear', 'front', 'ground'], () => mm(dist(g.rear, g.front) + 2 * (g.front.y - g.ground.y)), null, 1850, 'mm',
     'Wheelbase plus one wheel diameter; measure by hand if close');
   if (D !== 'mtb') {
-    add('1.3.022', 'Bars below saddle support', ['nose', 'tail', 'bar'], () => mm(up(sub({ x: (g.nose.x + g.tail.x) / 2, y: (g.nose.y + g.tail.y) / 2 }, g.bar))), 0, null, 'mm',
+    add('1.3.022', 'Bars below saddle support', ['nose', 'tail', 'bar'], () => mm(midP(g.nose, g.tail).y - g.bar.y), 0, null, 'mm',
       'Height of saddle (mid-point of the two marks) above the bar centre');
-    add('1.3.022', 'Bars above wheel top − 100 mm', ['bar', 'front', 'ground'], () => mm(up(sub(g.bar, g.ground)) - 2 * up(sub(g.front, g.ground)) + 100), 0, null, 'mm',
+    add('1.3.022', 'Bars above wheel top − 100 mm', ['bar', 'front', 'ground'], () => mm(g.bar.y - g.ground.y - 2 * (g.front.y - g.ground.y) + 100), 0, null, 'mm',
       'Bar centre above the plane 100 mm below the top of the wheels');
     add('1.3.022', 'Bars ahead of steering axis', ['bar', 'htTop', 'htBot'], () => {
-      const d = sub(g.htTop, g.htBot), t = up(sub(g.bar, g.htBot)) / (up(d) || 1e-9);
-      return mm(al(sub(g.bar, { x: g.htBot.x + d.x * t, y: g.htBot.y + d.y * t })));
+      const d = sub(g.htTop, g.htBot), t = (g.bar.y - g.htBot.y) / (d.y || 1e-9);
+      return mm(g.bar.x - (g.htBot.x + d.x * t));
     }, 0, null, 'mm', 'Bar centre in front of the steerer axis, at bar height');
-    add('1.3.022', 'Bars within 100 mm of front axle', ['bar', 'front'], () => mm(100 - al(sub(g.bar, g.front))), 0, null, 'mm',
+    add('1.3.022', 'Bars within 100 mm of front axle', ['bar', 'front'], () => mm(100 / k - (g.bar.x - g.front.x)), 0, null, 'mm',
       'Room left before the vertical 100 mm ahead of the front axle');
   }
   if (tt) {
     const c = HCAT[S.hcat] || HCAT[1], Emax = S.hclaim ? c.E : 750;
-    add('1.3.023', 'Extension reach (E)', ['bb', 'extTip'], () => mm(al(sub(g.extTip, g.bb))), null, Emax, 'mm',
+    add('1.3.023', 'Extension reach (E)', ['bb', 'extTip'], () => mm(g.extTip.x - g.bb.x), null, Emax, 'mm',
       `BB vertical to the extension tip. ${S.hclaim ? 'Height category ' + S.hcat + ' exemption' : 'Default limit: no height exemption claimed'}`);
-    add('1.3.023', 'Extension height (H)', ['pad', 'extTip', 'extHigh'], () => k ? Math.max(...[g.extTip, g.extHigh].map(q => Math.abs(mm(up(sub(q, g.pad)))))) : null, null, c.H, 'mm',
+    add('1.3.023', 'Extension height (H)', ['pad', 'extTip', 'extHigh'], () => k ? Math.max(...[g.extTip, g.extHigh].map(q => Math.abs(mm(q.y - g.pad.y)))) : null, null, c.H, 'mm',
       `Middle of the forearm pad to the top or tip of the extensions, whichever is further (category ${S.hcat})`);
-    add('1.3.023', 'Pad front to extension tip', ['padFront', 'extTip'], () => mm(al(sub(g.extTip, g.padFront))), 180, null, 'mm',
+    add('1.3.023', 'Pad front to extension tip', ['padFront', 'extTip'], () => mm(g.extTip.x - g.padFront.x), 180, null, 'mm',
       'Horizontal, front of the forearm pad to the extension tip');
   }
   return out;
 }
 // Readings as the jig gives them: from the base mark on the BB centre, horizontal (+ ahead, − behind) and height above it.
 function jigRows() {
-  const g = S.geo; if (!g.bb) return [];
-  const H = horiz(), keys = isTT() ? ['nose', 'extTip', 'extHigh', 'padFront', 'pad'] : ['nose', 'bar'];
+  if (!S.geo.bb) return [];
+  const g = mapGeo(frameW()), keys = isTT() ? ['nose', 'extTip', 'extHigh', 'padFront', 'pad'] : ['nose', 'bar'];
   return keys.filter(k => g[k]).map(k => {
-    const v = sub(g[k], g.bb), x = dot(v, H.h), y = dot(v, H.u);
+    const x = g[k].x - g.bb.x, y = g[k].y - g.bb.y;
     return [STEPS.find(s => s.k === k).n, (x < 0 ? fmtLen(-x) + ' behind' : fmtLen(x) + ' ahead'), fmtLen(y, true)];
   });
 }
 function geometry() {
-  const g = S.geo, H = horiz(), al = v => dot(v, H.h), up = v => dot(v, H.u), out = [];
-  const ang = (a, b) => { const v = sub(b, a); return Math.atan2(up(v), -al(v)) * DEG; };
+  const g = mapGeo(frameW()), out = [];
+  const ang = (a, b) => { const v = sub(b, a); return Math.atan2(v.y, -v.x) * DEG; };
   if (g.htTop && g.htBot) out.push(['Head tube angle', fmtDeg(ang(g.htBot, g.htTop))], ['Head tube length', fmtLen(dist(g.htTop, g.htBot))]);
   if (g.bb && g.stTop) out.push(['Seat tube angle', fmtDeg(ang(g.bb, g.stTop))], ['Seat tube length', fmtLen(dist(g.bb, g.stTop))]);
-  if (g.bb && g.htTop) { const v = sub(g.htTop, g.bb); out.push(['Stack', fmtLen(up(v))], ['Reach', fmtLen(al(v))]); }
+  if (g.bb && g.htTop) { const v = sub(g.htTop, g.bb); out.push(['Stack', fmtLen(v.y)], ['Reach', fmtLen(v.x)]); }
   if (g.rear && g.front) out.push(['Wheelbase', fmtLen(dist(g.rear, g.front))]);
   if (g.rear && g.bb) out.push(['Chainstay', fmtLen(dist(g.rear, g.bb))]);
   if (g.rear && g.front && g.bb) {
-    const a = sub(g.front, g.rear), l = len(a); let n = { x: a.y / l, y: -a.x / l }; if (dot(n, H.u) < 0) n = { x: -n.x, y: -n.y };
+    const a = sub(g.front, g.rear), l = len(a); let n = { x: -a.y / l, y: a.x / l }; if (n.y < 0) n = { x: -n.x, y: -n.y };
     out.push(['BB drop (below axle line)', fmtLen(-dot(sub(g.bb, g.rear), n))]);
   }
   if (g.htTop && g.htBot && g.front) { const d = sub(g.htTop, g.htBot), w = sub(g.front, g.htBot); out.push(['Fork offset', fmtLen(Math.abs(d.x * w.y - d.y * w.x) / len(d))]); }
   if (g.htTop && g.htBot && g.ground) {
-    const d = sub(g.htTop, g.htBot), t = -up(sub(g.htBot, g.ground)) / (up(d) || 1e-9);
-    out.push(['Trail', fmtLen(al(sub({ x: g.htBot.x + d.x * t, y: g.htBot.y + d.y * t }, g.ground)))]);
+    const d = sub(g.htTop, g.htBot), t = -(g.htBot.y - g.ground.y) / (d.y || 1e-9);
+    out.push(['Trail', fmtLen(g.htBot.x + d.x * t - g.ground.x)]);
   }
-  if (g.bb && g.nose && g.tail) { const m = { x: (g.nose.x + g.tail.x) / 2, y: (g.nose.y + g.tail.y) / 2 }; out.push(['Saddle height (BB to saddle)', fmtLen(dist(g.bb, m))]); }
-  if (g.nose && g.tail && g.bar) { const m = { x: (g.nose.x + g.tail.x) / 2, y: (g.nose.y + g.tail.y) / 2 }; out.push(['Saddle to bar drop', fmtLen(up(sub(m, g.bar)))]); }
+  if (g.bb && g.nose && g.tail) out.push(['Saddle height (BB to saddle)', fmtLen(dist(g.bb, midP(g.nose, g.tail)))]);
+  if (g.nose && g.tail && g.bar) out.push(['Saddle to bar drop', fmtLen(midP(g.nose, g.tail).y - g.bar.y)]);
   return out;
 }
 
@@ -360,23 +402,32 @@ function dotAt(c, p, color, k, label) {
 // T maps image pixels to drawing pixels; k scales line widths and text.
 function overlay(c, T, k) {
   const g = S.geo, G = {}; for (const key in g) G[key] = T(g[key]);
-  const H = horiz(), mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const W = frameW(), mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
   const span = Math.max(iw, ih) * 2;
   const along = (p, dir, t) => T({ x: p.x + dir.x * t, y: p.y + dir.y * t });
+  // A line in measurement space through m, along (dx, dy), drawn in the photo; it shortens itself if the far end can't be shown.
+  const mline = (m, dx, dy, color, w) => {
+    for (let e = Math.max(iw, ih) * 1.5; e > 20; e *= 0.6) {
+      const a = W.Minv({ x: m.x - dx * e, y: m.y - dy * e }), b = W.Minv({ x: m.x + dx * e, y: m.y + dy * e });
+      if (a && b) return seg(c, T(a), T(b), color, k, true, w || 1.5);
+    }
+  };
+  for (const ln of S.verts || []) { const [a, b] = ln.pts; seg(c, T(a), T(b), '#a3e635', k, false, 2.5); pill(c, 'Vertical', T(a).x, T(a).y - 18 * k, '#a3e635', k); }
   if (S.level) { const [a, b] = S.level.pts; seg(c, T(a), T(b), '#5eead4', k, true); pill(c, 'Level', T(b).x, T(b).y - 18 * k, '#5eead4', k); }
   if (S.scale) {
     const [a, b] = S.scale.pts, A = T(a), B = T(b); seg(c, A, B, '#ffffff', k, false, 2.5);
-    pill(c, 'Scale ' + fmtLen(dist(a, b)), mid(A, B).x, mid(A, B).y - 18 * k, '#fff', k);
+    pill(c, 'Scale ' + fmtLen(dist(W.M(a), W.M(b))), mid(A, B).x, mid(A, B).y - 18 * k, '#fff', k);
   }
   // UCI construction lines: verticals through the BB and front axle, the ground, the +100 mm line.
-  if (g.bb) seg(c, along(g.bb, H.u, -span), along(g.bb, H.u, span), 'rgba(250,204,21,.65)', k, true, 1.5);
-  if (g.ground) seg(c, along(g.ground, H.h, -span), along(g.ground, H.h, span), 'rgba(94,234,212,.7)', k, true, 1.5);
+  const gm = mapGeo(W);
+  if (g.bb) mline(gm.bb, 0, 1, 'rgba(250,204,21,.65)');
+  if (g.ground) mline(gm.ground, 1, 0, 'rgba(94,234,212,.7)');
   const k2 = mmPerPx();
-  if (g.front && k2 && disc() !== 'mtb') { const p = { x: g.front.x + H.h.x * 100 / k2, y: g.front.y + H.h.y * 100 / k2 }; seg(c, along(p, H.u, -span), along(p, H.u, span), 'rgba(244,114,182,.6)', k, true, 1.5); }
-  if (g.bb && k2 && S.tt && (disc() === 'road' || disc() === 'track')) {
-    const E = S.hclaim ? (HCAT[S.hcat] || HCAT[1]).E : 750, p = { x: g.bb.x + H.h.x * E / k2, y: g.bb.y + H.h.y * E / k2 };
-    seg(c, along(p, H.u, -span), along(p, H.u, span), 'rgba(251,146,60,.75)', k, true, 1.5);
-    const q = T(p); pill(c, 'E max ' + E, q.x, T(g.bb).y - 60 * k, '#fb923c', k);
+  if (g.front && k2 && disc() !== 'mtb') mline({ x: gm.front.x + 100 / k2, y: gm.front.y }, 0, 1, 'rgba(244,114,182,.6)');
+  if (g.bb && k2 && isTT()) {
+    const E = S.hclaim ? (HCAT[S.hcat] || HCAT[1]).E : 750, m = { x: gm.bb.x + E / k2, y: gm.bb.y };
+    mline(m, 0, 1, 'rgba(251,146,60,.75)');
+    const q = W.Minv(m); if (q) pill(c, 'E max ' + E, T(q).x, T(g.bb).y - 60 * k, '#fb923c', k);
   }
   if (G.pad && G.extTip) seg(c, G.pad, G.extTip, YEL, k);
   if (g.htTop && g.htBot) {
@@ -394,7 +445,7 @@ function overlay(c, T, k) {
   S.items.forEach((it, i) => {
     const col = PALETTE[i % PALETTE.length], P = it.pts.map(T), w = sel === it.id ? 3.5 : 2;
     if (it.type === 'length' || it.type === 'tilt') seg(c, P[0], P[1], col, k, false, w);
-    if (it.type === 'tilt') seg(c, P[0], { x: P[0].x + H.h.x * 60 * k, y: P[0].y + H.h.y * 60 * k }, col, k, true, 1.5);
+    if (it.type === 'tilt') { const m = W.M(it.pts[0]), q = W.Minv({ x: m.x + dist(W.M(it.pts[0]), W.M(it.pts[1])) * 0.6, y: m.y }); if (q) seg(c, P[0], T(q), col, k, true, 1.5); }
     if (it.type === 'angle') {
       seg(c, P[0], P[1], col, k, false, w); seg(c, P[1], P[2], col, k, false, w);
       const a1 = Math.atan2(P[0].y - P[1].y, P[0].x - P[1].x), a2 = Math.atan2(P[2].y - P[1].y, P[2].x - P[1].x);
@@ -444,6 +495,7 @@ const local = e => { const r = cv.getBoundingClientRect(); return { x: e.clientX
 function allPts() {
   const a = []; for (const k in S.geo) a.push(S.geo[k]);
   S.items.forEach(i => a.push(...i.pts)); if (S.scale) a.push(...S.scale.pts); if (S.level) a.push(...S.level.pts);
+  (S.verts || []).forEach(v => a.push(...v.pts));
   a.push(...pending); return a;
 }
 // While a new point is expected, only a tap right on an existing point grabs it; otherwise the tap places the new point.
@@ -465,6 +517,7 @@ function finishPlacement() {
   if (tool !== 'frame' && t && pending.length >= t.need) {
     const pts = pending; pending = [];
     if (tool === 'level') S.level = { pts };
+    else if (tool === 'vertical') S.verts = [...(S.verts || []), { pts }].slice(-2);
     else if (tool === 'scale') { changed(); return scaleDialog(pts); }
     else { const n = S.items.filter(i => i.type === tool).length + 1; S.items.push({ id: Date.now() + '' + Math.random(), type: tool, pts, name: t.n + ' ' + n }); }
   }
@@ -579,7 +632,8 @@ function renderPanel() {
     <div class="verdict ${v}">${vt}${vs ? `<small>${vs}</small>` : ''}</div>
     ${sc ? '' : `<div class="verdict v-warn" style="font-size:15px">No scale yet: angles work, lengths need one.<small><button class="btn sm" id="setscale" style="margin-top:6px">Set scale</button></small></div>`}
   </section>
-  <section><h3>UCI checks<span class="sp"></span><span class="muted">level: ${horiz().src}</span></h3>
+  <section><h3>UCI checks<span class="sp"></span><span class="muted">level: ${frameW().src}${frameW().vsrc ? ' · ' + frameW().vsrc : ''}</span></h3>
+    ${(S.verts || []).length < 2 ? `<p class="muted" style="margin:0 0 6px">Camera tilt: mark two things that are truly vertical (the jig post, a building column) with <b>Vertical</b>. Reach and setback are the readings most affected.</p>` : ''}
     ${cs.map(c => `<div class="row"><div class="l"><b>${c.n}</b><span>Art. ${c.art}${c.lim ? ' · ' + c.lim : ''} · ${c.note}</span></div>
       <div class="v">${esc(c.v)}<br><span class="tag t-${c.st}">${tagTxt[c.st]}</span></div></div>`).join('')}
     <p class="muted" style="margin:10px 0 0">PASS / FAIL need a clear ${MARGIN.mm} mm or ${MARGIN.deg}° from the limit; anything closer says CHECK. Limits: UCI Clarification Guide of the Technical Regulation, 1 Feb 2025.</p>
@@ -596,8 +650,9 @@ function renderPanel() {
     ${geometry().map(([a, b]) => `<div class="row"><div class="l">${a}</div><div class="v">${b}</div></div>`).join('') || '<p class="muted" style="margin:0">Appears as you mark points.</p>'}
   </section>
   <section><h3>Measurements</h3>
-    ${S.scale ? `<div class="row"><span class="sw" style="background:#fff;border:1px solid var(--line)"></span><div class="l"><b>Scale</b><span>${fmtLen(dist(...S.scale.pts))} on the photo</span></div>
+    ${S.scale ? `<div class="row"><span class="sw" style="background:#fff;border:1px solid var(--line)"></span><div class="l"><b>Scale</b><span>${fmtLen(dist(...S.scale.pts.map(frameW().M)))} on the photo</span></div>
       <button class="btn sm" id="editScale">Edit</button><button class="btn sm danger" id="delScale">Remove</button></div>` : ''}
+    ${(S.verts || []).map((v, i) => `<div class="row"><span class="sw" style="background:#a3e635"></span><div class="l"><b>Vertical ${i + 1}</b><span>True vertical, for camera tilt</span></div><button class="btn sm danger" data-delv="${i}">Remove</button></div>`).join('')}
     ${S.level ? `<div class="row"><span class="sw" style="background:#5eead4"></span><div class="l"><b>Level line</b><span>Used as horizontal</span></div><button class="btn sm danger" id="delLevel">Remove</button></div>` : ''}
     ${S.items.map((it, i) => `<div class="row" data-sel="${it.id}"><span class="sw" style="background:${PALETTE[i % PALETTE.length]}"></span>
       <div class="l"><b>${esc(it.name)}</b></div><div class="v">${itemValue(it)}</div>
@@ -610,7 +665,7 @@ function renderPanel() {
 // A wrong scale (wrong unit, or a tape away from the bike's plane) shows up as an impossible wheel size.
 function scaleWarning() {
   const g = S.geo, k = mmPerPx(); if (!k || !g.front || !g.ground) return '';
-  const d = 2 * dot(sub(g.front, g.ground), horiz().u) * k;
+  const W = frameW(), d = 2 * (W.M(g.front).y - W.M(g.ground).y) * k;
   if (d > 450 && d < 800) return '';
   // Most often the length was typed in cm (or inches) with mm selected: offer that fix in one tap.
   const f = [10, 25.4, 2.54, 0.1].find(x => d * x > 450 && d * x < 800), mmNew = f && S.scale.mm * f;
@@ -625,6 +680,7 @@ $('#panel').addEventListener('click', e => {
   else if (d.hc) { pushUndo(); S.hcat = +d.hc; changed(); }
   else if (d.clr) { pushUndo(); delete S.geo[d.clr]; tool = 'frame'; geoTarget = d.clr; renderTools(); changed(); }
   else if (d.step) { tool = 'frame'; pending = []; geoTarget = d.step; renderTools(); changed(); }
+  else if (d.delv) { pushUndo(); S.verts.splice(+d.delv, 1); changed(); }
   else if (d.del) { pushUndo(); S.items = S.items.filter(i => i.id !== d.del); changed(); }
   else if (d.ren) renameDialog(S.items.find(i => i.id === d.ren));
   else if (d.asscale) {
@@ -679,7 +735,7 @@ function scaleDialog(pts, fromItem, mm) {
   const read = () => {
     const v = parseFloat(inp.value), el = $('#sRead'); if (!(v > 0)) { el.textContent = ''; return; }
     const m = v * f, g = S.geo; let t = `= ${+m.toFixed(1)} mm = ${+(m / 10).toFixed(1)} cm`;
-    if (g.front && g.ground) { const d = 2 * dot(sub(g.front, g.ground), horiz().u) * m / dist(pts[0], pts[1]); t += ` · front wheel would measure ${Math.round(d)} mm` + (d > 450 && d < 800 ? '' : ' (a road wheel is about 670 mm)'); }
+    if (g.front && g.ground) { const W = frameW(), d = 2 * (W.M(g.front).y - W.M(g.ground).y) * m / dist(W.M(pts[0]), W.M(pts[1])); t += ` · front wheel would measure ${Math.round(d)} mm` + (d > 450 && d < 800 ? '' : ' (a road wheel is about 670 mm)'); }
     el.textContent = t;
   };
   inp.oninput = read; read();
@@ -707,6 +763,7 @@ function tips() {
     <li><b>Step back and zoom in</b> (2× or 3× lens) so the bike fills most of the frame. This cuts wide-angle distortion near the edges.</li>
     <li><b>Bike upright</b> on level ground, wheels in line, front wheel straight, cranks horizontal.</li>
     <li><b>Scale in the bike's plane.</b> Hold a tape measure flat along the frame or the wheelbase, and tap its marks with <b>Scale</b>. A tape further from or closer to the camera than the frame gives the wrong scale.</li>
+    <li><b>Camera tilt.</b> If the phone points down at the bike, verticals lean in the photo and reach reads long. Mark two true verticals (the jig post, a building column) with <b>Vertical</b> and the app corrects it.</li>
     <li><b>Ground and level.</b> The app takes horizontal from the axle line. If the wheels are different sizes or the floor slopes, use <b>Level</b> on a true horizontal.</li>
     <li><b>Time trial bikes:</b> shoot with the extensions level and the cranks horizontal, and mark the extension tip including any shifters.</li>
     <li><b>Zoom in to mark.</b> Pinch to zoom and use the magnifier; drag a point to nudge it.</li>
@@ -724,7 +781,7 @@ function resultLines() {
   const j = jigRows(); if (j.length) { L.push('Jig readings from BB centre:'); j.forEach(([a, b, c]) => L.push(`  ${a}: ${b}, height ${c}`)); }
   const g = geometry(); if (g.length) { L.push('Geometry:'); g.forEach(([a, b]) => L.push(`  ${a}: ${b}`)); }
   if (S.items.length) { L.push('Measurements:'); S.items.forEach(i => L.push(`  ${i.name}: ${itemValue(i)}`)); }
-  L.push(S.scale ? `Scale: ${fmtLen(dist(...S.scale.pts))} reference` : 'No scale set: lengths in photo pixels');
+  L.push(S.scale ? `Scale: ${fmtLen(dist(...S.scale.pts.map(frameW().M)))} reference` : 'No scale set: lengths in photo pixels');
   return L;
 }
 async function copyResults() {
