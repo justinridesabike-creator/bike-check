@@ -125,7 +125,7 @@ textarea{width:100%;min-height:200px;font:13px/1.4 ui-monospace,Menlo,monospace;
 <script>
 {
 const $ = s => document.querySelector(s);
-const APP_VERSION = 6;
+const APP_VERSION = 7;
 const LS = { last: 'framegauge.last.v1', prefs: 'framegauge.prefs.v1' };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -160,7 +160,7 @@ const TOOLS = {
   tilt: { n: 'Tilt', need: 2, ic: '<path d="M3 19h18M5 19L19 7"/><path d="M12 19a7 7 0 0 0-1.5-4.2"/>', hint: ['Tap one end of the line', 'Tap the other end: its angle from level'] },
   circle: { n: 'Circle', need: 3, ic: '<circle cx="12" cy="12" r="8"/><path d="M12 12h8"/>', hint: ['Tap 3 points round the edge', 'Tap a second point on the edge', 'Tap a third point on the edge'] },
   level: { n: 'Level', need: 2, ic: '<rect x="3" y="9" width="18" height="6" rx="2"/><circle cx="12" cy="12" r="1.6"/>', hint: ['Tap a point on the ground', 'Tap a second point on the ground: this sets level'] },
-  vertical: { n: 'Vertical', need: 2, ic: '<path d="M12 3v18M8 6l4-3 4 3M8 18l4 3 4-3"/>', hint: ['Tap the top of something truly vertical (jig post, column)', 'Tap the bottom of it'] },
+  vertical: { n: 'Vertical', need: 2, ic: '<path d="M12 3v18M8 6l4-3 4 3M8 18l4 3 4-3"/>', hint: ['Tap the top of something truly vertical (jig post, column). Mark two, one each side of the photo', 'Tap the bottom of it'] },
   scale: { n: 'Scale', need: 2, ic: '<rect x="3" y="8" width="18" height="8" rx="1"/><path d="M7 8v3M11 8v4M15 8v3M19 8v4"/>', hint: ['Tap one end of a known length (tape measure)', 'Tap the other end'] },
 };
 const PALETTE = ['#22d3ee', '#f472b6', '#a3e635', '#fb923c', '#c084fc', '#60a5fa'];
@@ -223,12 +223,13 @@ function frameW() {
   h = unitV(h);
   if (g.rear && g.front ? dot(h, sub(R(g.front), R(g.rear))) < 0 : h.x < 0) h = { x: -h.x, y: -h.y };
   let v, vsrc = '';
-  if (verts.length) {
+  // One vertical can't tell how much the lean changes across the photo, so it is only used once a second is marked.
+  if (verts.length >= 2) {
     v = { x: 0, y: 0 };
     for (const ln of verts) { let d = unitV(sub(R(ln.pts[1]), R(ln.pts[0]))); if (d.y > 0) d = { x: -d.x, y: -d.y }; v = { x: v.x + d.x, y: v.y + d.y }; }
-    v = unitV(v); vsrc = verts.length >= 2 ? (l ? 'tilt corrected' : bad ? 'verticals ignored: check them' : 'verticals parallel') : 'vertical from 1 line';
+    v = unitV(v); vsrc = l ? 'tilt corrected' : bad ? 'verticals ignored: check them' : 'verticals parallel';
     if (bad) { v = { x: h.y, y: -h.x }; if (v.y > 0) v = { x: -v.x, y: -v.y }; }
-  } else { v = { x: h.y, y: -h.x }; if (v.y > 0) v = { x: -v.x, y: -v.y }; }
+  } else { v = { x: h.y, y: -h.x }; if (v.y > 0) v = { x: -v.x, y: -v.y }; if (verts.length === 1) vsrc = '1 vertical: mark a second'; }
   const det = h.x * v.y - h.y * v.x;
   const M0 = p => { const r = R(p); return { x: (r.x * v.y - r.y * v.x) / det * s, y: (h.x * r.y - h.y * r.x) / det * s }; };
   let asp = 1;
@@ -633,7 +634,7 @@ function renderPanel() {
     ${sc ? '' : `<div class="verdict v-warn" style="font-size:15px">No scale yet: angles work, lengths need one.<small><button class="btn sm" id="setscale" style="margin-top:6px">Set scale</button></small></div>`}
   </section>
   <section><h3>UCI checks<span class="sp"></span><span class="muted">level: ${frameW().src}${frameW().vsrc ? ' · ' + frameW().vsrc : ''}</span></h3>
-    ${(S.verts || []).length < 2 ? `<p class="muted" style="margin:0 0 6px">Camera tilt: mark two things that are truly vertical (the jig post, a building column) with <b>Vertical</b>. Reach and setback are the readings most affected.</p>` : ''}
+    ${(S.verts || []).length < 2 ? `<p class="muted" style="margin:0 0 6px">Camera tilt: mark ${(S.verts || []).length ? 'a second true vertical, well away from the first (a column on the other side of the photo)' : 'two true verticals far apart, one each side of the photo (the jig post, a building column)'} with <b>Vertical</b>. Tilt is only corrected once both are marked. Reach and setback are the readings most affected.</p>` : ''}
     ${cs.map(c => `<div class="row"><div class="l"><b>${c.n}</b><span>Art. ${c.art}${c.lim ? ' · ' + c.lim : ''} · ${c.note}</span></div>
       <div class="v">${esc(c.v)}<br><span class="tag t-${c.st}">${tagTxt[c.st]}</span></div></div>`).join('')}
     <p class="muted" style="margin:10px 0 0">PASS / FAIL need a clear ${MARGIN.mm} mm or ${MARGIN.deg}° from the limit; anything closer says CHECK. Limits: UCI Clarification Guide of the Technical Regulation, 1 Feb 2025.</p>
