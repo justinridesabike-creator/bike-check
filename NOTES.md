@@ -29,6 +29,7 @@ Paste this into a new chat to build a new iPad app for a different commissaire r
 - **`manifest.json` + `icon-180.png` / `icon-512.png`**: let the app install to the home screen. The icons are generated with Python/Pillow.
 - **Storage:** `localStorage`, one JSON object keyed by race id, under a versioned key (`bikecheck.races.v1`). **Give the new app its own key.**
   - Race id = `date | discipline | category | startTime`.
+  - **Events** (v21+): `bikecheck.events.v1` holds each event's details; every race has an `eventId`. The app opens on an Events home screen with a **+ New event** button. v20 data (one race list plus `bikecheck.event.v1`) becomes one event on first launch. Removing an event deletes its races.
   - Re-importing a revised start list replaces the riders but **keeps the marks recorded against each bib**.
   - On load, older saved data is migrated in place, so updates never lose data.
 - **Hosting:** GitHub Pages from the `main` branch root. Pushing to `main` publishes in about 1–2 minutes.

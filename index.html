@@ -135,19 +135,38 @@ table.sl tr.rider.dnf td.chk-td, table.sl tr.rider.out td.res { opacity: 1; }
 .event-form textarea { min-height: 70px; resize: vertical; }
 .report-row { text-align: center; margin-top: 24px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; align-items: center; }
 .footer-note { color: var(--muted); font-size: 13px; text-align: center; margin: 24px 0; }
+.events-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 0 14px; }
+.events-head h2 { margin: 0; font-size: 22px; }
+.event-card .cat { font-size: 20px; font-weight: 700; }
+.event-card.active { border-color: var(--accent); }
+.event-card .now { display: inline-block; font-size: 11px; font-weight: 800; letter-spacing: .04em; color: #fff; background: var(--accent);
+  border-radius: 5px; padding: 1px 6px; margin-left: 6px; vertical-align: middle; }
+.remove-row { text-align: center; margin-top: 12px; }
 </style>
 </head>
 <body>
 
 <header class="bar">
-  <button id="backBtn" class="btn small hidden" aria-label="Back to races">‹ Races</button>
+  <button id="backBtn" class="btn small hidden" aria-label="Back">‹ Races</button>
   <h1 id="title">Bike Check</h1>
   <button id="importBtn" class="btn primary">Import start list</button>
   <input id="fileInput" type="file" accept="application/pdf,.pdf" multiple class="hidden">
 </header>
 
-<!-- Home: list of imported races -->
-<main id="home">
+<!-- Home: every event saved on this iPad, newest first, plus a new event button -->
+<main id="events" class="hidden">
+  <div class="events-head"><h2>Events</h2><button id="newEventBtn" class="btn primary">+ New event</button></div>
+  <div id="eventsEmpty" class="empty">
+    <h2>No events yet</h2>
+    <p>Tap <b>+ New event</b>, then import that event’s start lists.</p>
+    <p>Everything is stored on this iPad and works without a connection.</p>
+  </div>
+  <div id="eventList" class="races"></div>
+  <p class="footer-note" id="appVersionHome"></p>
+</main>
+
+<!-- One event: its details and imported races -->
+<main id="home" class="hidden">
   <div id="emptyState" class="empty">
     <h2>No start lists yet</h2>
     <p>Tap <b>Import start list</b> and pick one or more UCI start list PDFs from Files.</p>
@@ -167,6 +186,7 @@ table.sl tr.rider.dnf td.chk-td, table.sl tr.rider.out td.res { opacity: 1; }
   <div id="raceList"></div>
   <div class="report-row"><button id="exportAllBtn" class="btn hidden">Download checks report (all races)</button>
     <button id="driveBtn" class="btn small">Connect Google Drive</button></div>
+  <div class="remove-row"><button id="deleteEventBtn" class="btn small danger">Remove this event</button></div>
   <p class="footer-note" id="appVersion"></p>
 </main>
 
@@ -242,6 +262,39 @@ for (const r of Object.values(races)) {
   if (r.checks) { r.pre = r.pre || r.checks; delete r.checks; }
   r.pre = r.pre || {}; r.post = r.post || {}; r.dns = r.dns || {}; r.dnf = r.dnf || {}; r.auto = r.auto || {}; r.autoDismissed = r.autoDismissed || {}; delete r.phase;
 }
+
+// Events group races: each race has an eventId, and each event keeps its own details (name, official, notes...).
+// Version 20 and earlier had one set of details and one list of races; on first load they become one event.
+const EVENTS_KEY = 'bikecheck.events.v1', OLD_EVENT_KEY = 'bikecheck.event.v1';
+function loadEvents() { try { return JSON.parse(localStorage.getItem(EVENTS_KEY)); } catch (e) { return null; } }
+function saveEvents() {
+  try { localStorage.setItem(EVENTS_KEY, JSON.stringify(events)); }
+  catch (e) { alert('Could not save on this device: ' + e.message); }
+}
+function newEventId() { return 'ev' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+let events = loadEvents();
+if (!events) {
+  events = {};
+  let old = {};
+  try { old = JSON.parse(localStorage.getItem(OLD_EVENT_KEY)) || {}; } catch (e) {}
+  if (Object.keys(races).length || Object.keys(old).length) {
+    const id = newEventId();
+    events[id] = { id, details: old, createdAt: new Date().toISOString() };
+    Object.values(races).forEach(r => { r.eventId = id; });
+    saveRaces();
+  }
+  saveEvents();
+}
+// A race with no event (should not happen) joins the most recent event so it is never hidden.
+for (const r of Object.values(races)) {
+  if (!r.eventId || !events[r.eventId]) {
+    const ids = Object.keys(events);
+    if (!ids.length) { const id = newEventId(); events[id] = { id, details: {}, createdAt: new Date().toISOString() }; ids.push(id); }
+    r.eventId = ids[ids.length - 1];
+  }
+}
+let currentEventId = null;
+function racesOf(evId) { return Object.values(races).filter(r => r.eventId === evId); }
 
 /* ---------- PDF parsing ---------- */
 // UCI / ChronoRace start lists: each rider is a "name line" (start, outfit, bib, NAME, UCI ID, NAT, YOB, WCS, UCI)
@@ -402,6 +455,7 @@ async function importFile(file) {
     : { pre: {}, post: {}, dns: {}, dnf: {}, auto: {}, autoDismissed: {} };
   races[id] = {
     id, meta, riders, ...keep,
+    eventId: currentEventId,
     fileName: file.name,
     importedAt: new Date().toISOString(),
   };
@@ -484,13 +538,74 @@ function riderLabel(r, bib) {
   return `#${bib} ${x ? x.name : ''}`;
 }
 
-function renderHome() {
-  currentId = null;
+function eventTitle(evId) {
+  const ev = events[evId] || {}, d = ev.details || {};
+  const feed = racesOf(evId).map(r => r.live && r.live.eventName).find(Boolean);
+  return d.name || feed || 'Untitled event';
+}
+function lastUsed(evId) {
+  const ev = events[evId];
+  return racesOf(evId).map(r => r.importedAt || '').concat([ev.createdAt || '', ev.openedAt || '']).sort().pop();
+}
+// Home screen: every saved event, most recently used first.
+function renderEvents() {
+  currentId = null; currentEventId = null;
   $('#title').textContent = 'Bike Check';
   $('#backBtn').classList.add('hidden');
+  $('#importBtn').classList.add('hidden');
+  $('#events').classList.remove('hidden');
+  $('#home').classList.add('hidden');
+  $('#raceView').classList.add('hidden');
+  const live = currentRaceId();
+  const liveEv = live && races[live] ? races[live].eventId : null;
+  const list = Object.keys(events).sort((a, b) => lastUsed(a) < lastUsed(b) ? 1 : -1);
+  $('#eventsEmpty').classList.toggle('hidden', list.length > 0);
+  $('#eventList').innerHTML = list.map(id => {
+    const d = events[id].details || {}, rs = racesOf(id);
+    const c = rs.reduce((t, r) => { const x = counts(r); t.done += x.done; t.total += x.total; return t; }, { done: 0, total: 0 });
+    const days = [...new Set(rs.map(r => r.meta.date).filter(Boolean))];
+    const sub = [d.location, d.dates || (days.length ? days[0] + (days.length > 1 ? ' – ' + days[days.length - 1] : '') : '')].filter(Boolean).join(' · ');
+    return `<div class="race-card event-card ${id === liveEv ? 'active' : ''}" data-ev="${esc(id)}">
+      <div class="cat">${esc(eventTitle(id))}${id === liveEv ? '<span class="now">RACING NOW</span>' : ''}</div>
+      <div class="meta">${esc(sub || 'No start lists yet')}</div>
+      <div class="progress"><div style="width:${c.total ? c.done / c.total * 100 : 0}%"></div></div>
+      <div class="count">${rs.length} race${rs.length === 1 ? '' : 's'} · ${c.done} / ${c.total} checked</div>
+    </div>`;
+  }).join('');
+}
+function openEvent(evId) {
+  currentEventId = evId;
+  $('#eventBox').open = false;
+  events[evId].openedAt = new Date().toISOString(); saveEvents();
+  renderEventBox();
+  renderHome();
+  window.scrollTo(0, 0);
+}
+function newEvent() {
+  const id = newEventId();
+  // Carry over who is officiating; the event itself starts blank.
+  const prev = Object.values(events).sort((a, b) => lastUsed(a.id) < lastUsed(b.id) ? 1 : -1)[0];
+  const pd = (prev && prev.details) || {};
+  const details = {};
+  if (pd.official) details.official = pd.official;
+  if (pd.role) details.role = pd.role;
+  events[id] = { id, details, createdAt: new Date().toISOString() };
+  saveEvents();
+  openEvent(id);
+  $('#eventBox').open = true;
+  $('#evName').focus();
+}
+function renderHome() {
+  if (!currentEventId || !events[currentEventId]) return renderEvents();
+  currentId = null;
+  $('#title').textContent = eventTitle(currentEventId);
+  $('#backBtn').textContent = '‹ Events';
+  $('#backBtn').classList.remove('hidden');
+  $('#importBtn').classList.remove('hidden');
+  $('#events').classList.add('hidden');
   $('#home').classList.remove('hidden');
   $('#raceView').classList.add('hidden');
-  const list = Object.values(races).sort((a, b) => sortKey(a) < sortKey(b) ? -1 : 1);
+  const list = racesOf(currentEventId).sort((a, b) => sortKey(a) < sortKey(b) ? -1 : 1);
   $('#emptyState').classList.toggle('hidden', list.length > 0);
   $('#exportAllBtn').classList.toggle('hidden', list.length === 0);
   const card = r => {
@@ -516,6 +631,7 @@ function renderHome() {
 }
 
 function openRace(id) {
+  if (races[id].eventId !== currentEventId) { currentEventId = races[id].eventId; renderEventBox(); }
   currentId = id;
   autoOpened.add(id);
   filter = 'all';
@@ -523,7 +639,10 @@ function openRace(id) {
   document.querySelectorAll('#filterSeg button').forEach(b => b.classList.toggle('on', b.dataset.f === 'all'));
   $('#moreTools').classList.add('hidden');
   $('#home').classList.add('hidden');
+  $('#events').classList.add('hidden');
   $('#raceView').classList.remove('hidden');
+  $('#importBtn').classList.remove('hidden');
+  $('#backBtn').textContent = '‹ Races';
   $('#backBtn').classList.remove('hidden');
   renderRace();
   window.scrollTo(0, 0);
@@ -747,7 +866,7 @@ function exportCsv() {
 }
 // One report covering every imported race, in schedule order.
 function exportAllCsv() {
-  const list = Object.values(races).sort((a, b) => sortKey(a) < sortKey(b) ? -1 : 1);
+  const list = racesOf(currentEventId).sort((a, b) => sortKey(a) < sortKey(b) ? -1 : 1);
   if (!list.length) return;
   const head = ['Date', 'Race', 'Race Start'].concat(CSV_HEAD).join(',');
   const lines = eventLines(list).concat([head]);
@@ -807,17 +926,19 @@ async function fillEventName(r) {
 function fillEventNames() { Object.values(races).forEach(fillEventName); }
 // Event details typed in on the home screen. They go at the top of each report, and the event name
 // typed here is used in file names ahead of the one from the timing feed.
-const EVENT_KEY = 'bikecheck.event.v1';
 const EVENT_FIELDS = [['name', 'evName', 'Event'], ['location', 'evLocation', 'Location'], ['dates', 'evDates', 'Dates'],
   ['official', 'evOfficial', 'Official'], ['role', 'evRole', 'Role'], ['notes', 'evNotes', 'Notes']];
-function eventDetails() { try { return JSON.parse(localStorage.getItem(EVENT_KEY)) || {}; } catch (e) { return {}; } }
+function eventDetails(evId = currentEventId) { return (events[evId] && events[evId].details) || {}; }
 function saveEventDetails() {
+  if (!events[currentEventId]) return;
   const d = {};
   for (const [k, id] of EVENT_FIELDS) { const v = $('#' + id).value.trim(); if (v) d[k] = v; }
-  try { localStorage.setItem(EVENT_KEY, JSON.stringify(d)); } catch (e) {}
+  events[currentEventId].details = d;
+  saveEvents();
   renderEventSummary();
+  if (!currentId) $('#title').textContent = eventTitle(currentEventId);
 }
-function feedEventName() { const r = Object.values(races).find(x => x.live && x.live.eventName); return r ? r.live.eventName : ''; }
+function feedEventName() { const r = racesOf(currentEventId).find(x => x.live && x.live.eventName); return r ? r.live.eventName : ''; }
 function renderEventBox() {
   const d = eventDetails();
   for (const [k, id] of EVENT_FIELDS) $('#' + id).value = d[k] || '';
@@ -830,14 +951,14 @@ function renderEventSummary() {
 }
 // Lines that head a report: "Event,Lake Placid" and so on, then a blank line before the table.
 function eventLines(list) {
-  const d = { ...eventDetails() };
+  const d = { ...eventDetails(list[0] && list[0].eventId) };
   if (!d.name) d.name = [...new Set(list.map(eventOf).filter(Boolean))].join(' / ');
   const out = EVENT_FIELDS.filter(([k]) => d[k]).map(([k, , label]) => [label, d[k]].map(csvQuote).join(','));
   return out.length ? out.concat(['']) : [];
 }
 // "Lake Placid 2026", without doubling a year that's already in a typed-in name.
 function eventLabel(r) { const n = eventOf(r), y = yearOf(r); return n && y && !n.includes(y) ? n + ' ' + y : n; }
-function eventOf(r) { return eventDetails().name || (r.live && r.live.eventName) || ''; }
+function eventOf(r) { return eventDetails(r.eventId).name || (r.live && r.live.eventName) || ''; }
 function yearOf(r) {
   const m = (r.live && r.live.event || '').match(/^(\d{4})/) || (r.meta.date || '').match(/(\d{4})$/);
   return m ? m[1] : '';
@@ -1011,7 +1132,16 @@ $('#fileInput').onchange = async e => {
   if (files.length === 1 && lastId) openRace(lastId); else renderHome();
   toast(msgs.join(' · '));
 };
-$('#backBtn').onclick = renderHome;
+$('#backBtn').onclick = () => currentId ? renderHome() : renderEvents();
+$('#newEventBtn').onclick = newEvent;
+$('#eventList').onclick = e => { const c = e.target.closest('.event-card'); if (c) openEvent(c.dataset.ev); };
+$('#deleteEventBtn').onclick = () => {
+  const n = racesOf(currentEventId).length;
+  if (!confirm(`Remove ${eventTitle(currentEventId)}${n ? ` and its ${n} race${n === 1 ? '' : 's'} with all checks` : ''} from the iPad? Download the report first if you need it.`)) return;
+  racesOf(currentEventId).forEach(r => delete races[r.id]);
+  delete events[currentEventId];
+  saveRaces(); saveEvents(); renderEvents();
+};
 $('#raceList').onclick = e => { const c = e.target.closest('.race-card'); if (c) openRace(c.dataset.id); };
 $('#rows').onclick = e => {
   const d = e.target.closest('[data-dns],[data-dnf]');
@@ -1064,8 +1194,8 @@ $('#toastUndo').onclick = () => {
   if (currentId) renderRace();
 };
 
-const APP_VERSION = 20;
-$('#appVersion').textContent = `Bike Check version ${APP_VERSION}`;
+const APP_VERSION = 21;
+$('#appVersion').textContent = $('#appVersionHome').textContent = `Bike Check version ${APP_VERSION}`;
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   // updateViaCache 'none' makes the iPad check for a new sw.js on every launch instead of trusting its HTTP cache.
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
@@ -1115,7 +1245,7 @@ setInterval(autoOpenTick, 15000);
 fillEventNames();
 window.addEventListener('online', fillEventNames);
 const startId = currentRaceId();
-if (startId) openRace(startId); else renderHome();
+if (startId) openRace(startId); else renderEvents();
 </script>
 </body>
 </html>
