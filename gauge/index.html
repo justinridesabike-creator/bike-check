@@ -125,7 +125,7 @@ textarea{width:100%;min-height:200px;font:13px/1.4 ui-monospace,Menlo,monospace;
 <script>
 {
 const $ = s => document.querySelector(s);
-const APP_VERSION = 4;
+const APP_VERSION = 5;
 const LS = { last: 'framegauge.last.v1', prefs: 'framegauge.prefs.v1' };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -612,7 +612,10 @@ function scaleWarning() {
   const g = S.geo, k = mmPerPx(); if (!k || !g.front || !g.ground) return '';
   const d = 2 * dot(sub(g.front, g.ground), horiz().u) * k;
   if (d > 450 && d < 800) return '';
-  return `<div class="verdict v-fail" style="font-size:15px">Scale looks wrong: the front wheel measures ${fmtLen(d / k)} across.<small>A road wheel is about 670 mm. Check the unit (mm / cm) and that the tape is against the bike, not in front of it. <button class="btn sm" id="editScale2" style="margin-top:6px">Edit scale</button></small></div>`;
+  // Most often the length was typed in cm (or inches) with mm selected: offer that fix in one tap.
+  const f = [10, 25.4, 2.54, 0.1].find(x => d * x > 450 && d * x < 800), mmNew = f && S.scale.mm * f;
+  const fix = f ? `<button class="btn sm primary" id="fixScale" data-mm="${mmNew}" style="margin-top:6px">Make the scale ${+mmNew.toFixed(1)} mm (${+(mmNew / 10).toFixed(1)} cm)</button> ` : '';
+  return `<div class="verdict v-fail" style="font-size:15px">Scale looks wrong: the front wheel measures ${fmtLen(d / k)} across.<small>A road wheel with tyre is about 670 mm. ${f ? `The scale was entered as ${+S.scale.mm.toFixed(1)} mm; it is probably ${+(S.scale.mm * f / 10).toFixed(1)} cm.` : 'Check the unit and that the tape is in the same plane as the bike.'}<br>${fix}<button class="btn sm" id="editScale2" style="margin-top:6px">Edit scale</button></small></div>`;
 }
 function savedSection() { return `<section><h3>Saved bikes</h3><div id="savedList" class="muted">Loading…</div></section>`; }
 $('#panel').addEventListener('click', e => {
@@ -634,6 +637,7 @@ $('#panel').addEventListener('click', e => {
   else if (d.rm) removeProject(d.rm);
   else if (b.id === 'setscale') { tool = 'scale'; pending = []; renderTools(); changed(); }
   else if (b.id === 'ptsTool') { tool = 'frame'; pending = []; renderTools(); changed(); }
+  else if (b.id === 'fixScale') { pushUndo(); S.scale.mm = +b.dataset.mm; changed(); }
   else if (b.id === 'editScale' || b.id === 'editScale2') scaleDialog(S.scale.pts, true, S.scale.mm);
   else if (b.id === 'delScale') { pushUndo(); S.scale = null; changed(); }
   else if (b.id === 'delLevel') { pushUndo(); S.level = null; changed(); }
@@ -668,9 +672,18 @@ function scaleDialog(pts, fromItem, mm) {
     <p class="muted">Enter the real length between the two scale points, and check the unit. The tape must be in the same plane as the bike (held against the frame or wheels): a tape on the floor in front of the bike is closer to the camera and makes every length too short.</p>
     <div style="display:flex;gap:8px"><input class="inp" id="sLen" type="number" inputmode="decimal" step="any" placeholder="e.g. ${u === 'in' ? '20' : u === 'cm' ? '50' : '500'}" value="${mm ? +(mm / f).toFixed(2) : ''}">
     <div class="seg" id="sU" style="flex:none">${Object.keys(F).map(x => `<button data-su="${x}" class="${x === u ? 'on' : ''}">${x}</button>`).join('')}</div></div>
+    <p id="sRead" style="font-weight:600;margin:10px 0 0"></p>
     <div class="btns"><button class="btn" id="sNo">Cancel</button><button class="btn primary" id="sOk">Set scale</button></div>`);
   const inp = $('#sLen'); setTimeout(() => inp.focus(), 50);
-  $('#sU').onclick = e => { const b = e.target.closest('[data-su]'); if (!b) return; u = b.dataset.su; f = F[u]; $('#sU').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
+  // Live read-back: the length in mm and cm, and the front wheel size this scale would give.
+  const read = () => {
+    const v = parseFloat(inp.value), el = $('#sRead'); if (!(v > 0)) { el.textContent = ''; return; }
+    const m = v * f, g = S.geo; let t = `= ${+m.toFixed(1)} mm = ${+(m / 10).toFixed(1)} cm`;
+    if (g.front && g.ground) { const d = 2 * dot(sub(g.front, g.ground), horiz().u) * m / dist(pts[0], pts[1]); t += ` · front wheel would measure ${Math.round(d)} mm` + (d > 450 && d < 800 ? '' : ' (a road wheel is about 670 mm)'); }
+    el.textContent = t;
+  };
+  inp.oninput = read; read();
+  $('#sU').onclick = e => { const b = e.target.closest('[data-su]'); if (!b) return; u = b.dataset.su; f = F[u]; $('#sU').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); read(); };
   const ok = () => {
     const v = parseFloat(inp.value); if (!(v > 0)) { inp.focus(); return; }
     if (fromItem) pushUndo();
