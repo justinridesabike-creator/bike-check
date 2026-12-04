@@ -1,0 +1,24 @@
+// Offline cache: bump VERSION (and APP_VERSION in index.html) whenever app files change.
+const VERSION = 'framegauge-v1';
+const FILES = ['./', 'index.html', 'manifest.json', 'icon-180.png', 'icon-512.png'];
+
+self.addEventListener('install', e => {
+  // cache: 'reload' skips the browser's HTTP cache (GitHub Pages allows 10 minutes), so we store the real new files.
+  e.waitUntil(caches.open(VERSION)
+    .then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))
+    .then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', e => {
+  // Only delete this app's old caches: Bike Check shares this site and keeps its own.
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('framegauge-') && k !== VERSION).map(k => caches.delete(k))))
+    .then(() => self.clients.claim()));
+});
+// Network first, bypassing the HTTP cache so updates show up immediately; fall back to our cache when offline.
+self.addEventListener('fetch', e => {
+  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
+  e.respondWith(fetch(e.request, { cache: 'no-store' }).then(res => {
+    const copy = res.clone();
+    caches.open(VERSION).then(c => c.put(e.request, copy));
+    return res;
+  }).catch(() => caches.match(e.request, { ignoreSearch: true })));
+});

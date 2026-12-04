@@ -1,0 +1,797 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Frame Gauge</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Frame Gauge">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+/*
+VOICE: a commissaire's workshop instrument: plain, exact, nothing decorative.
+IDEA: the measuring jig: a photo on the bench, points pinned to it, a rule sheet beside it.
+PICTURE: the photo itself, full height, with high-visibility yellow construction lines.
+COLOUR and TYPE: system type to match Bike Check; blue UI accent, yellow lines, green/amber/red verdicts.
+LAYOUT: photo left and checks panel right in landscape; photo above, panel below in portrait.
+*/
+:root{color-scheme:light dark;
+  --bg:light-dark(#f4f5f7,#0f1115);--card:light-dark(#fff,#181b21);--ink:light-dark(#16181d,#eceef2);
+  --muted:light-dark(#6b7280,#9aa1ad);--line:light-dark(#e3e5ea,#2a2e36);--chip:light-dark(#eef1f6,#232731);
+  --accent:light-dark(#1d4ed8,#6d9bff);--pass:light-dark(#15803d,#4ade80);--passbg:light-dark(#e8f6ec,#14301f);
+  --warn:light-dark(#b45309,#fbbf24);--warnbg:light-dark(#fef3c7,#3a2c0c);--fail:light-dark(#b91c1c,#f87171);--failbg:light-dark(#fde8e8,#3a1515)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);
+  font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+body{display:flex;flex-direction:column;height:100dvh;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+button,input,select{font:inherit;color:inherit}
+.hidden{display:none!important}
+header{display:flex;align-items:center;gap:8px;padding:10px 12px;background:var(--card);border-bottom:1px solid var(--line)}
+header h1{font-size:19px;margin:0 6px 0 4px;white-space:nowrap}
+header .name{flex:1;font-size:16px;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);min-width:80px}
+.btn{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:9px 13px;font-weight:600;cursor:pointer;min-height:44px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.danger{color:var(--fail)}
+.btn.sm{min-height:36px;padding:5px 10px;font-size:14px}
+.btn:disabled{opacity:.4}
+.btn:focus-visible,.tool:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.app{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 360px;min-height:0}
+@media (orientation:portrait),(max-width:760px){.app{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,58fr) minmax(0,42fr)}
+  aside{border-left:0!important;border-top:1px solid var(--line)}}
+#stage{position:relative;overflow:hidden;background:#15171b;touch-action:none}
+#cv{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+#loupe{position:absolute;width:150px;height:150px;border-radius:50%;border:3px solid #fff;box-shadow:0 6px 20px rgba(0,0,0,.5);pointer-events:none;background:#000}
+#hint{position:absolute;top:10px;left:50%;transform:translateX(-50%);max-width:calc(100% - 24px);background:rgba(10,12,16,.82);color:#fff;
+  padding:8px 14px;border-radius:99px;font-size:15px;font-weight:600;text-align:center;pointer-events:none}
+.tools{position:absolute;left:0;right:0;bottom:0;display:flex;gap:6px;padding:8px;overflow-x:auto;background:linear-gradient(transparent,rgba(0,0,0,.55))}
+.tool{flex:none;display:flex;flex-direction:column;align-items:center;gap:2px;min-width:62px;min-height:54px;padding:6px 8px;border-radius:12px;
+  border:1px solid rgba(255,255,255,.18);background:rgba(20,22,27,.85);color:#e7e9ee;font-size:12px;font-weight:600;cursor:pointer}
+.tool svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tool.on{background:#facc15;color:#111;border-color:#facc15}
+.empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:#e7e9ee;text-align:center;padding:24px}
+.empty h2{margin:0;font-size:30px;line-height:1.1}
+.empty p{margin:0;max-width:440px;color:#b9bec8}
+aside{background:var(--card);border-left:1px solid var(--line);overflow-y:auto;-webkit-overflow-scrolling:touch}
+section{padding:14px 16px;border-bottom:1px solid var(--line)}
+section h3{margin:0 0 8px;font-size:17px;display:flex;align-items:center;gap:8px}
+section h3 .sp{flex:1}
+.muted{color:var(--muted);font-size:14px}
+.verdict{border-radius:12px;padding:12px 14px;font-weight:700;font-size:18px;margin-top:10px}
+.verdict small{display:block;font-weight:500;font-size:14px;margin-top:2px}
+.v-pass{background:var(--passbg);color:var(--pass)}.v-warn{background:var(--warnbg);color:var(--warn)}.v-fail{background:var(--failbg);color:var(--fail)}.v-none{background:var(--chip);color:var(--muted)}
+.row{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line)}
+.row:first-child{border-top:0}
+.row .l{flex:1}
+.row .l b{display:block;font-weight:600;font-size:15px}
+.row .l span{font-size:13px;color:var(--muted)}
+.row .v{font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap;text-align:right}
+.tag{font-size:12px;font-weight:800;padding:3px 8px;border-radius:99px;white-space:nowrap}
+.t-pass{background:var(--passbg);color:var(--pass)}.t-warn{background:var(--warnbg);color:var(--warn)}.t-fail{background:var(--failbg);color:var(--fail)}.t-none{background:var(--chip);color:var(--muted)}
+.step{cursor:pointer}
+.step .dot{width:26px;height:26px;border-radius:50%;border:2px solid var(--line);flex:none;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800}
+.step.done .dot{background:#facc15;border-color:#facc15;color:#111}
+.step.next{background:var(--chip);border-radius:10px;padding-left:6px;padding-right:6px}
+.sw{width:12px;height:12px;border-radius:3px;flex:none}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{flex:1;border:0;background:transparent;padding:8px 6px;min-height:40px;font-weight:600;font-size:14px;cursor:pointer}
+.seg button.on{background:var(--accent);color:#fff}
+select,.inp{width:100%;font-size:16px;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);min-height:44px}
+label.ck{display:flex;align-items:center;gap:8px;font-size:15px;margin-top:8px}
+label.ck input{width:22px;height:22px}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}
+.sheet{background:var(--card);border-radius:16px;padding:18px;width:min(520px,100%);max-height:90dvh;overflow-y:auto;box-shadow:0 20px 50px rgba(0,0,0,.4)}
+.sheet h2{margin:0 0 10px;font-size:21px}
+.sheet p,.sheet li{font-size:15px}
+.sheet img.out{width:100%;border-radius:8px;-webkit-touch-callout:default}
+.proj{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
+.proj img{width:72px;height:54px;object-fit:cover;border-radius:6px;background:#222}
+.proj .l{flex:1}
+textarea{width:100%;min-height:200px;font:13px/1.4 ui-monospace,Menlo,monospace;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:8px}
+@media (max-width:520px){header h1{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Frame Gauge</h1>
+  <input class="name" id="name" placeholder="Rider / bib / bike" aria-label="Rider, bib or bike name">
+  <label class="btn primary" for="file">Photo<input id="file" type="file" accept="image/*" class="hidden"></label>
+  <button class="btn" id="undo" disabled>Undo</button>
+  <button class="btn" id="share">Share</button>
+  <button class="btn" id="more">More</button>
+</header>
+<div class="app">
+  <div id="stage">
+    <canvas id="cv"></canvas>
+    <canvas id="loupe" class="hidden"></canvas>
+    <div class="empty" id="empty">
+      <h2>Photograph the bike side-on</h2>
+      <p>Drive side, bike upright on level ground, camera at bottom bracket height and square to the frame. Put a tape measure flat against the frame to set the scale.</p>
+      <label class="btn primary" for="file">Take or choose a photo</label>
+      <button class="btn" id="tips1">Photo tips</button>
+    </div>
+    <div id="hint" class="hidden"></div>
+    <div class="tools hidden" id="tools"></div>
+  </div>
+  <aside id="panel"></aside>
+</div>
+<div id="modal" class="modal hidden"><div class="sheet" id="sheet"></div></div>
+
+<script>
+{
+const $ = s => document.querySelector(s);
+const APP_VERSION = 1;
+const LS = { last: 'framegauge.last.v1', prefs: 'framegauge.prefs.v1' };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// Points marked for the UCI check, in the order the app asks for them.
+const STEPS = [
+  { k: 'rear', n: 'Rear axle centre', s: 'R' },
+  { k: 'front', n: 'Front axle centre', s: 'F' },
+  { k: 'bb', n: 'Bottom bracket centre', s: 'BB' },
+  { k: 'ground', n: 'Ground under the front tyre', s: 'G' },
+  { k: 'nose', n: 'Saddle tip (nose)', s: 'SN' },
+  { k: 'tail', n: 'Saddle, highest point at the rear', s: 'SR' },
+  { k: 'bar', n: 'Handlebar centre, at the stem', s: 'H' },
+  { k: 'htTop', n: 'Head tube, top centre (steering axis)', s: 'HT' },
+  { k: 'htBot', n: 'Head tube, bottom centre (steering axis)', s: 'HB' },
+  { k: 'stTop', n: 'Seat tube, top centre', s: 'ST', opt: true },
+];
+const TOOLS = {
+  frame: { n: 'UCI points', ic: '<path d="M5 17l5-9h8l-4 9zM10 8L8 5M18 8l1-3"/><circle cx="5" cy="17" r="2.5"/><circle cx="19" cy="17" r="2.5"/>' },
+  length: { n: 'Length', need: 2, ic: '<path d="M4 18L20 6M3 15l3 4M18 3l3 4"/>', hint: ['Tap the start point', 'Tap the end point'] },
+  angle: { n: 'Angle', need: 3, ic: '<path d="M20 6L5 19h15"/><path d="M11 14a6 6 0 0 1 2 5"/>', hint: ['Tap a point on the first line', 'Tap the corner of the angle', 'Tap a point on the second line'] },
+  tilt: { n: 'Tilt', need: 2, ic: '<path d="M3 19h18M5 19L19 7"/><path d="M12 19a7 7 0 0 0-1.5-4.2"/>', hint: ['Tap one end of the line', 'Tap the other end: its angle from level'] },
+  circle: { n: 'Circle', need: 3, ic: '<circle cx="12" cy="12" r="8"/><path d="M12 12h8"/>', hint: ['Tap 3 points round the edge', 'Tap a second point on the edge', 'Tap a third point on the edge'] },
+  level: { n: 'Level', need: 2, ic: '<rect x="3" y="9" width="18" height="6" rx="2"/><circle cx="12" cy="12" r="1.6"/>', hint: ['Tap a point on the ground', 'Tap a second point on the ground: this sets level'] },
+  scale: { n: 'Scale', need: 2, ic: '<rect x="3" y="8" width="18" height="8" rx="1"/><path d="M7 8v3M11 8v4M15 8v3M19 8v4"/>', hint: ['Tap one end of a known length (tape measure)', 'Tap the other end'] },
+};
+const PALETTE = ['#22d3ee', '#f472b6', '#a3e635', '#fb923c', '#c084fc', '#60a5fa'];
+const YEL = '#facc15';
+const DISC = { road: 'Road', cx: 'Cyclo-cross', track: 'Track', mtb: 'MTB' };
+
+// ---------- state ----------
+const blank = () => ({ name: '', geo: {}, items: [], scale: null, level: null, disc: null, tt: false, exempt: false });
+let S = blank(), pending = [], tool = 'frame', geoTarget = null, sel = null;
+let img = null, iw = 0, ih = 0, imgBuf = null, imgType = 'image/jpeg', thumb = '', projId = null, created = 0;
+let undoStack = [];
+const prefs = Object.assign({ unit: 'mm', disc: 'road' }, (() => { try { return JSON.parse(localStorage.getItem(LS.prefs)) || {}; } catch (e) { return {}; } })());
+const savePrefs = () => { try { localStorage.setItem(LS.prefs, JSON.stringify(prefs)); } catch (e) {} };
+const disc = () => S.disc || prefs.disc;
+
+const snap = () => JSON.stringify({ S, pending });
+function pushUndo() { undoStack.push(snap()); if (undoStack.length > 150) undoStack.shift(); $('#undo').disabled = false; }
+function undo() {
+  if (!undoStack.length) return;
+  const o = JSON.parse(undoStack.pop()); S = o.S; pending = o.pending; geoTarget = null;
+  $('#undo').disabled = !undoStack.length; $('#name').value = S.name || ''; changed();
+}
+
+// ---------- maths (image pixels) ----------
+const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y });
+const dot = (a, b) => a.x * b.x + a.y * b.y;
+const len = v => Math.hypot(v.x, v.y);
+const dist = (a, b) => len(sub(a, b));
+const DEG = 180 / Math.PI;
+const mmPerPx = () => S.scale ? S.scale.mm / Math.max(1e-6, dist(S.scale.pts[0], S.scale.pts[1])) : null;
+// Level: the Level line if set, otherwise the line through both axles, otherwise the photo's edge.
+// h points forward (rear axle to front axle), u points up.
+function horiz() {
+  let h = { x: 1, y: 0 }, src = 'photo edge';
+  if (S.level) { h = sub(S.level.pts[1], S.level.pts[0]); src = 'Level line'; }
+  else if (S.geo.rear && S.geo.front) { h = sub(S.geo.front, S.geo.rear); src = 'axle line'; }
+  const l = len(h) || 1; h = { x: h.x / l, y: h.y / l };
+  if (S.geo.rear && S.geo.front && dot(h, sub(S.geo.front, S.geo.rear)) < 0) h = { x: -h.x, y: -h.y };
+  else if (!(S.geo.rear && S.geo.front) && h.x < 0) h = { x: -h.x, y: -h.y };
+  let u = { x: h.y, y: -h.x }; if (u.y > 0) u = { x: -u.x, y: -u.y };
+  return { h, u, src };
+}
+function circ(a, b, c) {
+  const d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
+  if (Math.abs(d) < 1e-6) return null;
+  const A = a.x * a.x + a.y * a.y, B = b.x * b.x + b.y * b.y, C = c.x * c.x + c.y * c.y;
+  const o = { x: (A * (b.y - c.y) + B * (c.y - a.y) + C * (a.y - b.y)) / d, y: (A * (c.x - b.x) + B * (a.x - c.x) + C * (b.x - a.x)) / d };
+  return { o, r: dist(o, a) };
+}
+function fmtLen(px, signed) {
+  const k = mmPerPx();
+  if (!k) return Math.round(px) + ' px';
+  const mm = px * k, sg = signed && mm > 0 ? '+' : '';
+  if (prefs.unit === 'cm') return sg + (mm / 10).toFixed(1) + ' cm';
+  if (prefs.unit === 'in') return sg + (mm / 25.4).toFixed(2) + ' in';
+  return sg + (Math.abs(mm) < 100 ? mm.toFixed(1) : Math.round(mm)) + ' mm';
+}
+const fmtDeg = d => d.toFixed(1) + '°';
+function itemValue(it) {
+  const p = it.pts;
+  if (it.type === 'length') return fmtLen(dist(p[0], p[1]));
+  if (it.type === 'angle') {
+    const a = sub(p[0], p[1]), b = sub(p[2], p[1]);
+    return fmtDeg(Math.acos(Math.max(-1, Math.min(1, dot(a, b) / (len(a) * len(b) || 1)))) * DEG);
+  }
+  if (it.type === 'tilt') { const H = horiz(), v = sub(p[1], p[0]); return fmtDeg(Math.atan2(Math.abs(dot(v, H.u)), Math.abs(dot(v, H.h))) * DEG); }
+  if (it.type === 'circle') { const c = circ(...p); return c ? 'Ø ' + fmtLen(2 * c.r) : '–'; }
+  return '';
+}
+
+// ---------- UCI checks (Clarification Guide of the UCI Technical Regulation, 1 Feb 2025) ----------
+// Photo measurements carry error, so a value within MARGIN of a limit is "Check by hand", not pass/fail.
+const MARGIN = { mm: 8, deg: 1 };
+function checks() {
+  const g = S.geo, H = horiz(), k = mmPerPx();
+  const al = v => dot(v, H.h), up = v => dot(v, H.u);
+  const mm = px => k ? px * k : null;
+  const D = disc(), out = [];
+  const add = (art, n, need, fn, lo, hi, unit, note) => {
+    const missing = need.filter(x => !g[x]);
+    if (missing.length) return out.push({ art, n, note, st: 'none', v: 'Mark ' + missing.map(x => STEPS.find(s => s.k === x).s).join(', ') });
+    const val = fn();
+    if (val == null) return out.push({ art, n, note, st: 'none', v: 'Set scale' });
+    const m = MARGIN[unit];
+    let st = 'pass';
+    if ((lo != null && val < lo - m) || (hi != null && val > hi + m)) st = 'fail';
+    else if ((lo != null && val < lo + m) || (hi != null && val > hi - m)) st = 'warn';
+    const lim = lo != null && hi != null ? `${lo}–${hi}` : lo != null ? `min ${lo}` : `max ${hi}`;
+    const shown = unit === 'deg' ? fmtDeg(val) : k ? fmtLen(val / k) : '';
+    out.push({ art, n, note, st, v: shown, lim: lim + (unit === 'deg' ? '°' : ' mm') });
+  };
+  add('1.3.013', 'Saddle tip behind BB', ['bb', 'nose'], () => mm(al(sub(g.bb, g.nose))), S.exempt ? 0 : 50, null, 'mm',
+    S.exempt ? 'Morphological exemption: tip may come forward to the BB vertical, never past it' : 'Tip of saddle to the vertical through the BB spindle');
+  add('1.3.014', 'Saddle angle', ['nose', 'tail'], () => { const v = sub(g.nose, g.tail); return Math.atan2(Math.abs(up(v)), Math.abs(al(v))) * DEG; }, null, 9, 'deg',
+    'Plane through the highest points front and rear, up or down');
+  add('1.3.014', 'Saddle length', ['nose', 'tail'], () => mm(dist(g.nose, g.tail)), 235, 305, 'mm', '24–30 cm with 5 mm tolerance. Mark the rear point at the very back to use this');
+  add('1.3.015', 'Bottom bracket height', ['bb', 'ground'], () => mm(up(sub(g.bb, g.ground))), 240, 300, 'mm', 'BB spindle to the ground');
+  add('1.3.016', 'BB to front axle', ['bb', 'front'], () => mm(al(sub(g.front, g.bb))), 540, 650, 'mm', 'Horizontal, from the vertical through the BB');
+  add('1.3.016', 'BB to rear axle', ['bb', 'rear'], () => mm(al(sub(g.bb, g.rear))), 350, 500, 'mm', 'Horizontal, from the vertical through the BB');
+  add('1.3.018', 'Front wheel diameter', ['front', 'ground'], () => mm(2 * up(sub(g.front, g.ground))), 550, 700, 'mm', 'Including tyre: twice axle height above the ground');
+  add('1.3.012', 'Overall length (approx.)', ['rear', 'front', 'ground'], () => mm(dist(g.rear, g.front) + 2 * up(sub(g.front, g.ground))), null, 1850, 'mm',
+    'Wheelbase plus one wheel diameter; measure by hand if close');
+  if (!S.tt && D !== 'mtb') {
+    add('1.3.022', 'Bars below saddle support', ['nose', 'tail', 'bar'], () => mm(up(sub({ x: (g.nose.x + g.tail.x) / 2, y: (g.nose.y + g.tail.y) / 2 }, g.bar))), 0, null, 'mm',
+      'Height of saddle (mid-point of the two marks) above the bar centre');
+    add('1.3.022', 'Bars above wheel top − 100 mm', ['bar', 'front', 'ground'], () => mm(up(sub(g.bar, g.ground)) - 2 * up(sub(g.front, g.ground)) + 100), 0, null, 'mm',
+      'Bar centre above the plane 100 mm below the top of the wheels');
+    add('1.3.022', 'Bars ahead of steering axis', ['bar', 'htTop', 'htBot'], () => {
+      const d = sub(g.htTop, g.htBot), t = up(sub(g.bar, g.htBot)) / (up(d) || 1e-9);
+      return mm(al(sub(g.bar, { x: g.htBot.x + d.x * t, y: g.htBot.y + d.y * t })));
+    }, 0, null, 'mm', 'Bar centre in front of the steerer axis, at bar height');
+    add('1.3.022', 'Bars within 100 mm of front axle', ['bar', 'front'], () => mm(100 - al(sub(g.bar, g.front))), 0, null, 'mm',
+      'Room left before the vertical 100 mm ahead of the front axle');
+  }
+  return out;
+}
+function geometry() {
+  const g = S.geo, H = horiz(), al = v => dot(v, H.h), up = v => dot(v, H.u), out = [];
+  const ang = (a, b) => { const v = sub(b, a); return Math.atan2(up(v), -al(v)) * DEG; };
+  if (g.htTop && g.htBot) out.push(['Head tube angle', fmtDeg(ang(g.htBot, g.htTop))], ['Head tube length', fmtLen(dist(g.htTop, g.htBot))]);
+  if (g.bb && g.stTop) out.push(['Seat tube angle', fmtDeg(ang(g.bb, g.stTop))], ['Seat tube length', fmtLen(dist(g.bb, g.stTop))]);
+  if (g.bb && g.htTop) { const v = sub(g.htTop, g.bb); out.push(['Stack', fmtLen(up(v))], ['Reach', fmtLen(al(v))]); }
+  if (g.rear && g.front) out.push(['Wheelbase', fmtLen(dist(g.rear, g.front))]);
+  if (g.rear && g.bb) out.push(['Chainstay', fmtLen(dist(g.rear, g.bb))]);
+  if (g.rear && g.front && g.bb) {
+    const a = sub(g.front, g.rear), l = len(a); let n = { x: a.y / l, y: -a.x / l }; if (dot(n, H.u) < 0) n = { x: -n.x, y: -n.y };
+    out.push(['BB drop (below axle line)', fmtLen(-dot(sub(g.bb, g.rear), n))]);
+  }
+  if (g.htTop && g.htBot && g.front) { const d = sub(g.htTop, g.htBot), w = sub(g.front, g.htBot); out.push(['Fork offset', fmtLen(Math.abs(d.x * w.y - d.y * w.x) / len(d))]); }
+  if (g.htTop && g.htBot && g.ground) {
+    const d = sub(g.htTop, g.htBot), t = -up(sub(g.htBot, g.ground)) / (up(d) || 1e-9);
+    out.push(['Trail', fmtLen(al(sub({ x: g.htBot.x + d.x * t, y: g.htBot.y + d.y * t }, g.ground)))]);
+  }
+  if (g.bb && g.nose && g.tail) { const m = { x: (g.nose.x + g.tail.x) / 2, y: (g.nose.y + g.tail.y) / 2 }; out.push(['Saddle height (BB to saddle)', fmtLen(dist(g.bb, m))]); }
+  if (g.nose && g.tail && g.bar) { const m = { x: (g.nose.x + g.tail.x) / 2, y: (g.nose.y + g.tail.y) / 2 }; out.push(['Saddle to bar drop', fmtLen(up(sub(m, g.bar)))]); }
+  return out;
+}
+
+// ---------- view ----------
+const cv = $('#cv'), ctx = cv.getContext('2d'), stage = $('#stage');
+let V = { s: 1, x: 0, y: 0 }, cw = 0, ch = 0, dpr = 1;
+function resize() {
+  const r = stage.getBoundingClientRect(); dpr = window.devicePixelRatio || 1;
+  const moved = r.width !== cw || r.height !== ch; cw = r.width; ch = r.height;
+  cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr);
+  if (moved) fit(); render();
+}
+function fit() {
+  if (!img) return;
+  const s = Math.min(cw / iw, (ch - 70) / ih) * 0.96;
+  V = { s, x: (cw - iw * s) / 2, y: (ch - 70 - ih * s) / 2 + 4 };
+}
+const toImg = p => ({ x: (p.x - V.x) / V.s, y: (p.y - V.y) / V.s });
+new ResizeObserver(resize).observe(stage);
+
+// ---------- drawing ----------
+function pill(c, text, x, y, color, k) {
+  c.font = `700 ${13 * k}px -apple-system,BlinkMacSystemFont,sans-serif`;
+  const w = c.measureText(text).width + 12 * k, h = 20 * k;
+  x = Math.round(x - w / 2); y = Math.round(y - h / 2);
+  c.fillStyle = 'rgba(8,10,14,.78)'; c.beginPath();
+  const r = 6 * k; c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.fill();
+  c.fillStyle = color; c.textBaseline = 'middle'; c.fillText(text, x + 6 * k, y + h / 2 + 0.5);
+}
+function seg(c, a, b, color, k, dash, w) {
+  c.setLineDash(dash ? [6 * k, 5 * k] : []);
+  c.lineCap = 'round';
+  c.strokeStyle = 'rgba(0,0,0,.55)'; c.lineWidth = (w || 2) * k + 2.5 * k; c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke();
+  c.strokeStyle = color; c.lineWidth = (w || 2) * k; c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke();
+  c.setLineDash([]);
+}
+function dotAt(c, p, color, k, label) {
+  c.beginPath(); c.arc(p.x, p.y, 7 * k, 0, 7); c.fillStyle = 'rgba(0,0,0,.35)'; c.fill();
+  c.lineWidth = 2.5 * k; c.strokeStyle = color; c.stroke();
+  c.lineWidth = 1 * k; c.strokeStyle = '#fff'; c.beginPath();
+  c.moveTo(p.x - 4 * k, p.y); c.lineTo(p.x + 4 * k, p.y); c.moveTo(p.x, p.y - 4 * k); c.lineTo(p.x, p.y + 4 * k); c.stroke();
+  if (label) pill(c, label, p.x + 18 * k, p.y - 16 * k, color, k);
+}
+// T maps image pixels to drawing pixels; k scales line widths and text.
+function overlay(c, T, k) {
+  const g = S.geo, G = {}; for (const key in g) G[key] = T(g[key]);
+  const H = horiz(), mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const span = Math.max(iw, ih) * 2;
+  const along = (p, dir, t) => T({ x: p.x + dir.x * t, y: p.y + dir.y * t });
+  if (S.level) { const [a, b] = S.level.pts; seg(c, T(a), T(b), '#5eead4', k, true); pill(c, 'Level', T(b).x, T(b).y - 18 * k, '#5eead4', k); }
+  if (S.scale) {
+    const [a, b] = S.scale.pts, A = T(a), B = T(b); seg(c, A, B, '#ffffff', k, false, 2.5);
+    pill(c, 'Scale ' + fmtLen(dist(a, b)), mid(A, B).x, mid(A, B).y - 18 * k, '#fff', k);
+  }
+  // UCI construction lines: verticals through the BB and front axle, the ground, the +100 mm line.
+  if (g.bb) seg(c, along(g.bb, H.u, -span), along(g.bb, H.u, span), 'rgba(250,204,21,.65)', k, true, 1.5);
+  if (g.ground) seg(c, along(g.ground, H.h, -span), along(g.ground, H.h, span), 'rgba(94,234,212,.7)', k, true, 1.5);
+  const k2 = mmPerPx();
+  if (g.front && k2 && !S.tt && disc() !== 'mtb') { const p = { x: g.front.x + H.h.x * 100 / k2, y: g.front.y + H.h.y * 100 / k2 }; seg(c, along(p, H.u, -span), along(p, H.u, span), 'rgba(244,114,182,.6)', k, true, 1.5); }
+  if (g.htTop && g.htBot) {
+    const d = sub(g.htTop, g.htBot), l = len(d), u = { x: d.x / l, y: d.y / l };
+    seg(c, along(g.htBot, u, -l * 4), along(g.htTop, u, l * 1.5), 'rgba(250,204,21,.55)', k, true, 1.5);
+    seg(c, G.htTop, G.htBot, YEL, k, false, 3);
+  }
+  if (G.rear && G.front) seg(c, G.rear, G.front, 'rgba(255,255,255,.8)', k, true);
+  if (G.rear && G.bb) seg(c, G.rear, G.bb, YEL, k);
+  if (G.bb && G.stTop) seg(c, G.bb, G.stTop, YEL, k);
+  if (G.nose && G.tail) seg(c, G.nose, G.tail, YEL, k, false, 3);
+  if (G.bb && G.htBot) seg(c, G.bb, G.htBot, YEL, k);
+  if (G.stTop && G.htTop) seg(c, G.stTop, G.htTop, YEL, k);
+  for (const st of STEPS) if (G[st.k]) dotAt(c, G[st.k], YEL, k, (geoTarget === st.k ? '▸ ' : '') + st.s);
+  S.items.forEach((it, i) => {
+    const col = PALETTE[i % PALETTE.length], P = it.pts.map(T), w = sel === it.id ? 3.5 : 2;
+    if (it.type === 'length' || it.type === 'tilt') seg(c, P[0], P[1], col, k, false, w);
+    if (it.type === 'tilt') seg(c, P[0], { x: P[0].x + H.h.x * 60 * k, y: P[0].y + H.h.y * 60 * k }, col, k, true, 1.5);
+    if (it.type === 'angle') {
+      seg(c, P[0], P[1], col, k, false, w); seg(c, P[1], P[2], col, k, false, w);
+      const a1 = Math.atan2(P[0].y - P[1].y, P[0].x - P[1].x), a2 = Math.atan2(P[2].y - P[1].y, P[2].x - P[1].x);
+      let d = a2 - a1; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+      c.beginPath(); c.arc(P[1].x, P[1].y, 26 * k, a1, a1 + d, d < 0); c.strokeStyle = col; c.lineWidth = 2 * k; c.stroke();
+    }
+    if (it.type === 'circle') { const cc = circ(...it.pts); if (cc) { const o = T(cc.o); c.beginPath(); c.arc(o.x, o.y, dist(T(cc.o), T({ x: cc.o.x + cc.r, y: cc.o.y })), 0, 7); c.strokeStyle = col; c.lineWidth = w * k; c.stroke(); } }
+    P.forEach(p => dotAt(c, p, col, k));
+    const at = it.type === 'angle' ? P[1] : it.type === 'circle' ? (circ(...it.pts) ? T(circ(...it.pts).o) : P[0]) : mid(P[0], P[1]);
+    pill(c, it.name + '  ' + itemValue(it), at.x, at.y - 24 * k, col, k);
+  });
+  const PP = pending.map(T);
+  for (let i = 1; i < PP.length; i++) seg(c, PP[i - 1], PP[i], '#fb923c', k, true);
+  PP.forEach(p => dotAt(c, p, '#fb923c', k));
+}
+const Tscreen = p => ({ x: p.x * V.s + V.x, y: p.y * V.s + V.y });
+function render() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#15171b'; ctx.fillRect(0, 0, cw, ch);
+  if (!img) return;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, V.x, V.y, iw * V.s, ih * V.s);
+  overlay(ctx, Tscreen, 1);
+}
+
+// ---------- loupe ----------
+const lp = $('#loupe'), lctx = lp.getContext('2d');
+function showLoupe(pt, finger) {
+  const R = 75, z = Math.max(V.s * 3, 0.6);
+  lp.width = R * 2 * dpr; lp.height = R * 2 * dpr; lp.classList.remove('hidden');
+  let lx = finger.x - R, ly = finger.y - R - 120;
+  if (ly < 4) ly = finger.y + 60;
+  lx = Math.max(4, Math.min(cw - 2 * R - 4, lx));
+  lp.style.left = lx + 'px'; lp.style.top = ly + 'px';
+  lctx.setTransform(dpr, 0, 0, dpr, 0, 0); lctx.fillStyle = '#000'; lctx.fillRect(0, 0, 2 * R, 2 * R);
+  lctx.drawImage(img, R - pt.x * z, R - pt.y * z, iw * z, ih * z);
+  lctx.strokeStyle = '#facc15'; lctx.lineWidth = 1.5; lctx.beginPath();
+  lctx.moveTo(R - 18, R); lctx.lineTo(R - 4, R); lctx.moveTo(R + 4, R); lctx.lineTo(R + 18, R);
+  lctx.moveTo(R, R - 18); lctx.lineTo(R, R - 4); lctx.moveTo(R, R + 4); lctx.lineTo(R, R + 18); lctx.stroke();
+}
+const hideLoupe = () => lp.classList.add('hidden');
+
+// ---------- touch ----------
+const ptrs = new Map();
+let mode = null, drag = null, pinch = null, panStart = null;
+const local = e => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+function allPts() {
+  const a = []; for (const k in S.geo) a.push(S.geo[k]);
+  S.items.forEach(i => a.push(...i.pts)); if (S.scale) a.push(...S.scale.pts); if (S.level) a.push(...S.level.pts);
+  a.push(...pending); return a;
+}
+// While a new point is expected, only a tap right on an existing point grabs it; otherwise the tap places the new point.
+function hit(p, pen) {
+  let best = null, bd = canPlace() && tool ? 12 : pen ? 18 : 30;
+  for (const q of allPts()) { const s = Tscreen(q), d = Math.hypot(s.x - p.x, s.y - p.y); if (d < bd) { bd = d; best = q; } }
+  return best;
+}
+function nextStep() { const st = STEPS.find(s => !s.opt && !S.geo[s.k]); return st ? st.k : null; }
+function canPlace() { return tool === 'frame' ? !!(geoTarget || nextStep()) : !!TOOLS[tool]; }
+function place(ip) {
+  const p = { x: ip.x, y: ip.y };
+  if (tool === 'frame') { S.geo[geoTarget || nextStep()] = p; geoTarget = null; }
+  else pending.push(p);
+  return p;
+}
+function finishPlacement() {
+  const t = TOOLS[tool];
+  if (tool !== 'frame' && t && pending.length >= t.need) {
+    const pts = pending; pending = [];
+    if (tool === 'level') S.level = { pts };
+    else if (tool === 'scale') { changed(); return scaleDialog(pts); }
+    else { const n = S.items.filter(i => i.type === tool).length + 1; S.items.push({ id: Date.now() + '' + Math.random(), type: tool, pts, name: t.n + ' ' + n }); }
+  }
+  changed();
+}
+cv.addEventListener('pointerdown', e => {
+  if (!img) return;
+  cv.setPointerCapture(e.pointerId);
+  const p = local(e); ptrs.set(e.pointerId, p);
+  if (ptrs.size === 2) {
+    // A second finger right after placing a point means the user wanted to pinch: take the point back.
+    if (mode === 'drag' && drag.placed && performance.now() - drag.t < 350) { const o = JSON.parse(undoStack.pop()); S = o.S; pending = o.pending; $('#undo').disabled = !undoStack.length; }
+    hideLoupe();
+    const [a, b] = [...ptrs.values()];
+    mode = 'pinch'; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, m: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, v: { ...V } };
+    render(); return;
+  }
+  if (ptrs.size > 2) return;
+  const h = hit(p, e.pointerType === 'pen');
+  if (h) { pushUndo(); mode = 'drag'; drag = { pt: h, f0: p, p0: { ...h }, placed: false, t: performance.now() }; showLoupe(h, p); }
+  else if (tool && canPlace()) { pushUndo(); const q = place(toImg(p)); mode = 'drag'; drag = { pt: q, f0: p, p0: { ...q }, placed: true, t: performance.now() }; showLoupe(q, p); }
+  else { mode = 'pan'; panStart = { f: p, v: { ...V } }; }
+  render();
+});
+cv.addEventListener('pointermove', e => {
+  if (!ptrs.has(e.pointerId)) return;
+  const p = local(e); ptrs.set(e.pointerId, p);
+  if (mode === 'drag') {
+    // Relative drag: the point moves with the finger but stays where it was under it, so the loupe shows it unobscured.
+    drag.pt.x = drag.p0.x + (p.x - drag.f0.x) / V.s; drag.pt.y = drag.p0.y + (p.y - drag.f0.y) / V.s;
+    showLoupe(drag.pt, p); render(); renderPanelSoon();
+  } else if (mode === 'pan') {
+    V.x = panStart.v.x + p.x - panStart.f.x; V.y = panStart.v.y + p.y - panStart.f.y; render();
+  } else if (mode === 'pinch' && ptrs.size === 2) {
+    const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y), m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const s = Math.max(0.05, Math.min(pinch.v.s * d / pinch.d, 12));
+    const ix = (pinch.m.x - pinch.v.x) / pinch.v.s, iy = (pinch.m.y - pinch.v.y) / pinch.v.s;
+    V = { s, x: m.x - ix * s, y: m.y - iy * s }; render();
+  }
+});
+function up(e) {
+  if (!ptrs.has(e.pointerId)) return;
+  ptrs.delete(e.pointerId);
+  if (mode === 'drag') {
+    hideLoupe();
+    if (!drag.placed && drag.pt.x === drag.p0.x && drag.pt.y === drag.p0.y) { undoStack.pop(); $('#undo').disabled = !undoStack.length; }
+    if (drag.placed) finishPlacement(); else changed();
+    mode = null; drag = null;
+  } else if (mode === 'pinch') { if (!ptrs.size) mode = null; else mode = 'wait'; }
+  else if (!ptrs.size) mode = null;
+}
+cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+cv.addEventListener('wheel', e => {
+  if (!img) return; e.preventDefault();
+  const p = local(e), f = Math.exp(-e.deltaY * 0.0015), s = Math.max(0.05, Math.min(V.s * f, 12));
+  const ix = (p.x - V.x) / V.s, iy = (p.y - V.y) / V.s; V = { s, x: p.x - ix * s, y: p.y - iy * s }; render();
+}, { passive: false });
+
+// ---------- tools bar ----------
+function renderTools() {
+  $('#tools').innerHTML = Object.entries(TOOLS).map(([k, t]) =>
+    `<button class="tool ${tool === k ? 'on' : ''}" data-t="${k}"><svg viewBox="0 0 24 24">${t.ic}</svg>${t.n}</button>`).join('') +
+    `<button class="tool" data-t="fit"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>Fit</button>`;
+}
+$('#tools').addEventListener('click', e => {
+  const b = e.target.closest('[data-t]'); if (!b) return;
+  const t = b.dataset.t;
+  if (t === 'fit') { fit(); render(); return; }
+  pending = []; geoTarget = null;
+  tool = tool === t ? null : t; renderTools(); changed();
+});
+function hint() {
+  if (!img) return '';
+  if (tool === 'frame') {
+    const k = geoTarget || nextStep();
+    if (!k) return 'All points marked. Drag any point to fine-tune, or tap a point in the list to move it.';
+    return 'Tap the ' + STEPS.find(s => s.k === k).n.toLowerCase();
+  }
+  if (!tool) return 'Drag to move the photo · pinch to zoom · drag a point to adjust it';
+  const t = TOOLS[tool]; return t.hint[Math.min(pending.length, t.hint.length - 1)];
+}
+
+// ---------- panel ----------
+let panelTimer = 0;
+function renderPanelSoon() { if (!panelTimer) panelTimer = requestAnimationFrame(() => { panelTimer = 0; renderPanel(); }); }
+function renderPanel() {
+  const P = $('#panel');
+  if (!img) { P.innerHTML = `<section><h3>How it works</h3><ol class="muted" style="padding-left:18px;margin:0">
+    <li>Take a side-on photo of the bike with a tape measure held flat against the frame.</li>
+    <li>Use <b>Scale</b> on the tape to set real lengths.</li>
+    <li>Tap the UCI points the app asks for: axles, bottom bracket, ground, saddle, bars, head tube.</li>
+    <li>Read pass / fail for each UCI rule, then <b>Share</b> the marked-up photo as a record.</li></ol></section>${savedSection()}`; return; }
+  const D = disc(), cs = checks(), sc = mmPerPx();
+  const n = st => cs.filter(c => c.st === st).length;
+  let v = 'v-none', vt = 'Mark the points to run the checks', vs = '';
+  if (D === 'mtb') { vt = 'Reference only'; vs = 'Art. 1.3.011: the 1.3.012–1.3.025 dimensions apply to road, track and cyclo-cross. MTB bikes follow Part 4.'; }
+  else if (n('fail')) { v = 'v-fail'; vt = `${n('fail')} rule${n('fail') > 1 ? 's' : ''} not met`; vs = n('warn') ? `${n('warn')} more too close to call: measure by hand` : ''; }
+  else if (n('warn')) { v = 'v-warn'; vt = `${n('warn')} too close to call`; vs = 'Measure those by hand with the jig or a tape'; }
+  else if (n('pass') && !n('none')) { v = 'v-pass'; vt = 'All measured rules met'; vs = `${n('pass')} checks within limits`; }
+  else if (n('pass')) { v = 'v-none'; vt = `${n('pass')} passed so far`; vs = `${n('none')} still need points or a scale`; }
+  const tagTxt = { pass: 'PASS', warn: 'CHECK', fail: 'FAIL', none: '–' };
+  const next = geoTarget || (tool === 'frame' && nextStep());
+  P.innerHTML = `
+  <section>
+    <div class="seg" id="disc">${Object.entries(DISC).map(([k, t]) => `<button data-d="${k}" class="${D === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+    ${D !== 'mtb' ? `<label class="ck"><input type="checkbox" id="tt" ${S.tt ? 'checked' : ''}> Time trial bike (skips the 1.3.022 bar checks)</label>
+    <label class="ck"><input type="checkbox" id="exempt" ${S.exempt ? 'checked' : ''}> Saddle exemption granted (1.3.013)</label>` : ''}
+    <div class="verdict ${v}">${vt}${vs ? `<small>${vs}</small>` : ''}</div>
+    ${sc ? '' : `<div class="verdict v-warn" style="font-size:15px">No scale yet: angles work, lengths need one.<small><button class="btn sm" id="setscale" style="margin-top:6px">Set scale</button></small></div>`}
+  </section>
+  <section><h3>UCI checks<span class="sp"></span><span class="muted">level: ${horiz().src}</span></h3>
+    ${cs.map(c => `<div class="row"><div class="l"><b>${c.n}</b><span>Art. ${c.art}${c.lim ? ' · ' + c.lim : ''} · ${c.note}</span></div>
+      <div class="v">${esc(c.v)}<br><span class="tag t-${c.st}">${tagTxt[c.st]}</span></div></div>`).join('')}
+    <p class="muted" style="margin:10px 0 0">PASS / FAIL need a clear ${MARGIN.mm} mm or ${MARGIN.deg}° from the limit; anything closer says CHECK. Limits: UCI Clarification Guide of the Technical Regulation, 1 Feb 2025.</p>
+  </section>
+  <section><h3>Points<span class="sp"></span><button class="btn sm" id="ptsTool">${tool === 'frame' ? 'Marking' : 'Mark points'}</button></h3>
+    ${STEPS.map(s => `<div class="row step ${S.geo[s.k] ? 'done' : ''} ${next === s.k ? 'next' : ''}" data-step="${s.k}">
+      <div class="dot">${s.s}</div><div class="l"><b>${s.n}</b>${s.opt ? '<span>Optional: for seat tube angle and length</span>' : ''}</div>
+      ${S.geo[s.k] ? `<button class="btn sm" data-clr="${s.k}" aria-label="Clear ${s.n}">Clear</button>` : ''}</div>`).join('')}
+  </section>
+  <section><h3>Frame geometry</h3>
+    ${geometry().map(([a, b]) => `<div class="row"><div class="l">${a}</div><div class="v">${b}</div></div>`).join('') || '<p class="muted" style="margin:0">Appears as you mark points.</p>'}
+  </section>
+  <section><h3>Measurements</h3>
+    ${S.scale ? `<div class="row"><span class="sw" style="background:#fff;border:1px solid var(--line)"></span><div class="l"><b>Scale</b><span>${fmtLen(dist(...S.scale.pts))} on the photo</span></div>
+      <button class="btn sm" id="editScale">Edit</button><button class="btn sm danger" id="delScale">Remove</button></div>` : ''}
+    ${S.level ? `<div class="row"><span class="sw" style="background:#5eead4"></span><div class="l"><b>Level line</b><span>Used as horizontal</span></div><button class="btn sm danger" id="delLevel">Remove</button></div>` : ''}
+    ${S.items.map((it, i) => `<div class="row" data-sel="${it.id}"><span class="sw" style="background:${PALETTE[i % PALETTE.length]}"></span>
+      <div class="l"><b>${esc(it.name)}</b></div><div class="v">${itemValue(it)}</div>
+      ${it.type === 'length' || it.type === 'circle' ? `<button class="btn sm" data-asscale="${it.id}">As scale</button>` : ''}
+      <button class="btn sm" data-ren="${it.id}">Rename</button><button class="btn sm danger" data-del="${it.id}" aria-label="Delete">✕</button></div>`).join('')}
+    ${!S.items.length && !S.scale && !S.level ? '<p class="muted" style="margin:0">Use Length, Angle, Tilt or Circle for anything else: stem angle, crank length, rim depth.</p>' : ''}
+    <div class="btns"><button class="btn sm" id="copy">Copy results</button></div>
+  </section>`;
+}
+function savedSection() { return `<section><h3>Saved bikes</h3><div id="savedList" class="muted">Loading…</div></section>`; }
+$('#panel').addEventListener('click', e => {
+  const b = e.target.closest('button,[data-step],[data-sel]'); if (!b) return;
+  const d = b.dataset;
+  if (d.d) { pushUndo(); S.disc = d.d; prefs.disc = d.d; savePrefs(); changed(); }
+  else if (d.clr) { pushUndo(); delete S.geo[d.clr]; tool = 'frame'; geoTarget = d.clr; renderTools(); changed(); }
+  else if (d.step) { tool = 'frame'; pending = []; geoTarget = d.step; renderTools(); changed(); }
+  else if (d.del) { pushUndo(); S.items = S.items.filter(i => i.id !== d.del); changed(); }
+  else if (d.ren) renameDialog(S.items.find(i => i.id === d.ren));
+  else if (d.asscale) {
+    const it = S.items.find(i => i.id === d.asscale); let pts = it.pts.map(p => ({ ...p }));
+    if (it.type === 'circle') { const c = circ(...it.pts); if (!c) return; pts = [{ x: c.o.x - c.r, y: c.o.y }, { x: c.o.x + c.r, y: c.o.y }]; }
+    scaleDialog(pts, true);
+  }
+  else if (d.sel) { sel = sel === d.sel ? null : d.sel; render(); }
+  else if (d.open) openProject(d.open);
+  else if (d.rm) removeProject(d.rm);
+  else if (b.id === 'setscale') { tool = 'scale'; pending = []; renderTools(); changed(); }
+  else if (b.id === 'ptsTool') { tool = 'frame'; pending = []; renderTools(); changed(); }
+  else if (b.id === 'editScale') scaleDialog(S.scale.pts, true, S.scale.mm);
+  else if (b.id === 'delScale') { pushUndo(); S.scale = null; changed(); }
+  else if (b.id === 'delLevel') { pushUndo(); S.level = null; changed(); }
+  else if (b.id === 'copy') copyResults();
+});
+$('#panel').addEventListener('change', e => {
+  if (e.target.id === 'tt' || e.target.id === 'exempt') { pushUndo(); S[e.target.id] = e.target.checked; changed(); }
+});
+
+function changed() {
+  render(); renderPanel();
+  $('#hint').textContent = hint(); $('#hint').classList.toggle('hidden', !img);
+  $('#empty').classList.toggle('hidden', !!img); $('#tools').classList.toggle('hidden', !img);
+  if (!img) listSaved();
+  saveSoon();
+}
+
+// ---------- dialogs ----------
+const modal = $('#modal'), sheet = $('#sheet');
+const closeModal = () => { modal.classList.add('hidden'); sheet.innerHTML = ''; };
+modal.addEventListener('click', e => { if (e.target === modal) closeModal(); });
+function openModal(html) { sheet.innerHTML = html; modal.classList.remove('hidden'); }
+function ask(msg, ok) {
+  return new Promise(res => {
+    openModal(`<h2>${esc(msg)}</h2><div class="btns"><button class="btn" id="mNo">Cancel</button><button class="btn primary danger" style="color:#fff;background:var(--fail);border-color:var(--fail)" id="mYes">${esc(ok)}</button></div>`);
+    $('#mNo').onclick = () => { closeModal(); res(false); }; $('#mYes').onclick = () => { closeModal(); res(true); };
+  });
+}
+function scaleDialog(pts, fromItem, mm) {
+  const f = { mm: 1, cm: 10, in: 25.4 }[prefs.unit];
+  openModal(`<h2>How long is this?</h2>
+    <p class="muted">Enter the real length between the two scale points. Best: a tape measure held flat against the frame, in the same plane as the bike.</p>
+    <div style="display:flex;gap:8px"><input class="inp" id="sLen" type="number" inputmode="decimal" step="any" placeholder="e.g. ${prefs.unit === 'in' ? '20' : prefs.unit === 'cm' ? '50' : '500'}" value="${mm ? +(mm / f).toFixed(2) : ''}">
+    <span class="btn" style="pointer-events:none">${prefs.unit}</span></div>
+    <div class="btns"><button class="btn" id="sNo">Cancel</button><button class="btn primary" id="sOk">Set scale</button></div>`);
+  const inp = $('#sLen'); setTimeout(() => inp.focus(), 50);
+  const ok = () => {
+    const v = parseFloat(inp.value); if (!(v > 0)) { inp.focus(); return; }
+    if (fromItem) pushUndo();
+    S.scale = { pts, mm: v * f }; closeModal(); if (tool === 'scale') { tool = 'frame'; renderTools(); } changed();
+  };
+  $('#sOk').onclick = ok; inp.onkeydown = e => { if (e.key === 'Enter') ok(); };
+  $('#sNo').onclick = () => { closeModal(); changed(); };
+}
+function renameDialog(it) {
+  const presets = ['Stem angle', 'Crank length', 'Rim depth', 'Saddle tilt', 'Top tube', 'Seat post', 'Tyre width', 'Bar drop'];
+  openModal(`<h2>Name this measurement</h2><input class="inp" id="rn" value="${esc(it.name)}">
+    <div class="btns">${presets.map(p => `<button class="btn sm" data-p="${p}">${p}</button>`).join('')}</div>
+    <div class="btns"><button class="btn" id="rNo">Cancel</button><button class="btn primary" id="rOk">Save</button></div>`);
+  sheet.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { $('#rn').value = b.dataset.p; });
+  $('#rNo').onclick = closeModal;
+  $('#rOk').onclick = () => { pushUndo(); it.name = $('#rn').value.trim() || it.name; closeModal(); changed(); };
+}
+function tips() {
+  openModal(`<h2>Photo tips for accurate checks</h2><ul style="padding-left:18px">
+    <li><b>Side-on and square.</b> Stand level with the bottom bracket, lens pointing straight at the frame. A tilted or angled camera makes lengths shrink and angles wrong.</li>
+    <li><b>Step back and zoom in</b> (2× or 3× lens) so the bike fills most of the frame. This cuts wide-angle distortion near the edges.</li>
+    <li><b>Bike upright</b> on level ground, wheels in line, front wheel straight, cranks horizontal.</li>
+    <li><b>Scale in the bike's plane.</b> Hold a tape measure flat along the frame or the wheelbase, and tap its marks with <b>Scale</b>. A tape further from or closer to the camera than the frame gives the wrong scale.</li>
+    <li><b>Ground and level.</b> The app takes horizontal from the axle line. If the wheels are different sizes or the floor slopes, use <b>Level</b> on a true horizontal.</li>
+    <li><b>Zoom in to mark.</b> Pinch to zoom and use the magnifier; drag a point to nudge it.</li>
+    <li>Expect roughly ±5 mm and ±0.5° with a good photo. Anything close to a limit says CHECK: confirm it with the jig.</li></ul>
+    <div class="btns"><button class="btn primary" id="tOk">Got it</button></div>`);
+  $('#tOk').onclick = closeModal;
+}
+$('#tips1').onclick = tips;
+
+// ---------- results text + image ----------
+function resultLines() {
+  const L = [`${S.name || 'Bike'} · ${DISC[disc()]}${S.tt ? ' (TT)' : ''} · ${new Date().toLocaleString()}`];
+  if (disc() === 'mtb') L.push('MTB: UCI 1.3.012–1.3.025 dimensions do not apply (Art. 1.3.011); reference only.');
+  checks().forEach(c => L.push(`${({ pass: 'PASS ', warn: 'CHECK', fail: 'FAIL ', none: '  –  ' })[c.st]}  ${c.art}  ${c.n}: ${c.v}${c.lim ? ' (' + c.lim + ')' : ''}`));
+  const g = geometry(); if (g.length) { L.push('Geometry:'); g.forEach(([a, b]) => L.push(`  ${a}: ${b}`)); }
+  if (S.items.length) { L.push('Measurements:'); S.items.forEach(i => L.push(`  ${i.name}: ${itemValue(i)}`)); }
+  L.push(S.scale ? `Scale: ${fmtLen(dist(...S.scale.pts))} reference` : 'No scale set: lengths in photo pixels');
+  return L;
+}
+async function copyResults() {
+  const t = resultLines().join('\n');
+  try { await navigator.clipboard.writeText(t); openModal(`<h2>Copied</h2><p class="muted">The results are on the clipboard.</p><div class="btns"><button class="btn primary" id="cOk">OK</button></div>`); $('#cOk').onclick = closeModal; }
+  catch (e) { openModal(`<h2>Results</h2><textarea readonly>${esc(t)}</textarea><div class="btns"><button class="btn primary" id="cOk">Close</button></div>`); $('#cOk').onclick = closeModal; }
+}
+async function shareImage() {
+  if (!img) return;
+  const k = Math.max(1, Math.max(iw, ih) / 1300), lines = resultLines();
+  const fs = 15 * k, lh = fs * 1.45, boxH = lines.length * lh + 16 * k;
+  const c = document.createElement('canvas'); c.width = iw; c.height = ih + Math.ceil(boxH);
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+  x.drawImage(img, 0, 0); overlay(x, p => p, k);
+  x.fillStyle = '#111'; x.fillRect(0, ih, iw, boxH);
+  x.font = `600 ${fs}px -apple-system,BlinkMacSystemFont,sans-serif`; x.textBaseline = 'top';
+  lines.forEach((l, i) => { x.fillStyle = l.startsWith('FAIL') ? '#f87171' : l.startsWith('CHECK') ? '#fbbf24' : l.startsWith('PASS') ? '#4ade80' : '#e5e7eb'; x.fillText(l, 12 * k, ih + 8 * k + i * lh); });
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
+  const fname = (S.name || 'bike').replace(/[^\w\- ]+/g, '').trim() + ' UCI check.jpg';
+  try {
+    const file = new File([blob], fname, { type: 'image/jpeg' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: fname }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  const url = URL.createObjectURL(blob);
+  openModal(`<h2>Marked-up photo</h2><p class="muted">Press and hold the picture to save or share it.</p><img class="out" src="${url}" alt="Marked-up photo with UCI results"><div class="btns"><button class="btn primary" id="iOk">Done</button></div>`);
+  $('#iOk').onclick = () => { closeModal(); URL.revokeObjectURL(url); };
+}
+$('#share').onclick = shareImage;
+$('#undo').onclick = undo;
+$('#name').addEventListener('input', e => { S.name = e.target.value; saveSoon(); });
+$('#more').onclick = () => {
+  openModal(`<h2>More</h2>
+    <p class="muted" style="margin:0 0 6px">Units</p>
+    <div class="seg" id="units">${['mm', 'cm', 'in'].map(u => `<button data-u="${u}" class="${prefs.unit === u ? 'on' : ''}">${u}</button>`).join('')}</div>
+    <div class="btns" style="flex-direction:column">
+      <button class="btn" id="mTips">Photo tips</button>
+      <button class="btn" id="mSaved">Saved bikes</button>
+      <button class="btn" id="mFit">Fit photo to screen</button>
+      <button class="btn danger" id="mClear" ${img ? '' : 'disabled'}>Clear all points and measurements</button>
+      <button class="btn danger" id="mClose" ${img ? '' : 'disabled'}>Close this photo</button>
+      <button class="btn primary" id="mDone">Done</button></div>
+    <p class="muted" style="text-align:center;margin:12px 0 0">Frame Gauge version ${APP_VERSION}</p>`);
+  sheet.querySelectorAll('[data-u]').forEach(b => b.onclick = () => { prefs.unit = b.dataset.u; savePrefs(); closeModal(); changed(); });
+  $('#mTips').onclick = tips; $('#mDone').onclick = closeModal;
+  $('#mFit').onclick = () => { closeModal(); fit(); render(); };
+  $('#mSaved').onclick = savedDialog;
+  $('#mClear').onclick = async () => { if (await ask('Clear every point and measurement on this photo?', 'Clear')) { pushUndo(); const { name, disc, tt, exempt } = S; S = { ...blank(), name, disc, tt, exempt }; pending = []; changed(); } };
+  $('#mClose').onclick = () => { closeModal(); img = null; projId = null; try { localStorage.removeItem(LS.last); } catch (e) {} S = blank(); $('#name').value = ''; undoStack = []; $('#undo').disabled = true; changed(); };
+};
+
+// ---------- storage (IndexedDB: one record per photo) ----------
+let dbp = null;
+function db() {
+  if (!dbp) dbp = new Promise((res, rej) => {
+    try { const r = indexedDB.open('framegauge', 1); r.onupgradeneeded = () => r.result.createObjectStore('p', { keyPath: 'id' }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }
+    catch (e) { rej(e); }
+  });
+  return dbp;
+}
+async function store(mode, fn) {
+  const d = await db();
+  return new Promise((res, rej) => { const t = d.transaction('p', mode), r = fn(t.objectStore('p')); t.oncomplete = () => res(r && r.result); t.onerror = () => rej(t.error); });
+}
+let saveTimer = 0;
+function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(save, 400); }
+async function save() {
+  if (!projId || !imgBuf) return;
+  try { await store('readwrite', s => s.put({ id: projId, name: S.name, created, updated: Date.now(), buf: imgBuf, type: imgType, thumb, state: S })); localStorage.setItem(LS.last, projId); } catch (e) {}
+}
+async function listAll() { try { return ((await store('readonly', s => s.getAll())) || []).sort((a, b) => b.updated - a.updated); } catch (e) { return null; } }
+function savedRows(all) {
+  if (!all) return 'Saving isn\'t available in this browser.';
+  if (!all.length) return 'No saved bikes yet. Every photo you mark is kept here.';
+  return all.map(p => `<div class="proj"><img src="${p.thumb}" alt=""><div class="l"><b>${esc(p.name || 'Unnamed bike')}</b><br><span class="muted">${new Date(p.updated).toLocaleString()}</span></div>
+    <button class="btn sm" data-open="${p.id}">Open</button><button class="btn sm danger" data-rm="${p.id}">Delete</button></div>`).join('');
+}
+async function listSaved() { const el = $('#savedList'); if (el) el.innerHTML = savedRows(await listAll()); }
+async function savedDialog() {
+  openModal(`<h2>Saved bikes</h2><div id="sv">Loading…</div><div class="btns"><button class="btn primary" id="svOk">Close</button></div>`);
+  $('#svOk').onclick = closeModal;
+  $('#sv').innerHTML = savedRows(await listAll());
+  $('#sv').onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.open) { closeModal(); openProject(b.dataset.open); } else if (b.dataset.rm) removeProject(b.dataset.rm); };
+}
+async function removeProject(id) {
+  if (!(await ask('Delete this saved bike and its photo?', 'Delete'))) return;
+  try { await store('readwrite', s => s.delete(id)); } catch (e) {}
+  if (id === projId) { img = null; projId = null; S = blank(); $('#name').value = ''; }
+  changed();
+}
+const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+async function setImage(blob) { img = await loadImg(URL.createObjectURL(blob)); iw = img.naturalWidth; ih = img.naturalHeight; }
+async function openProject(id) {
+  let rec; try { rec = await store('readonly', s => s.get(id)); } catch (e) {}
+  if (!rec) return;
+  projId = rec.id; created = rec.created; imgBuf = rec.buf; imgType = rec.type; thumb = rec.thumb;
+  S = Object.assign(blank(), rec.state); pending = []; undoStack = []; $('#undo').disabled = true; geoTarget = null;
+  $('#name').value = S.name || '';
+  await setImage(new Blob([imgBuf], { type: imgType }));
+  tool = nextStep() ? 'frame' : null; renderTools(); fit(); changed();
+}
+$('#file').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const src = await loadImg(URL.createObjectURL(f));
+    const r = Math.min(1, 2400 / Math.max(src.naturalWidth, src.naturalHeight));
+    const c = document.createElement('canvas'); c.width = Math.round(src.naturalWidth * r); c.height = Math.round(src.naturalHeight * r);
+    c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+    const blob = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.9));
+    const t = document.createElement('canvas'), tr = 160 / Math.max(c.width, c.height); t.width = c.width * tr; t.height = c.height * tr;
+    t.getContext('2d').drawImage(c, 0, 0, t.width, t.height); thumb = t.toDataURL('image/jpeg', 0.7);
+    imgBuf = await blob.arrayBuffer(); imgType = 'image/jpeg';
+    projId = Date.now().toString(36); created = Date.now();
+    const keep = S.name && !img ? S.name : '';
+    S = blank(); S.name = keep; pending = []; undoStack = []; $('#undo').disabled = true; geoTarget = null; sel = null;
+    $('#name').value = S.name;
+    await setImage(blob); tool = 'frame'; renderTools(); fit(); changed();
+  } catch (err) {
+    openModal(`<h2>Couldn't open that photo</h2><p class="muted">Try another photo, or take a new one.</p><div class="btns"><button class="btn primary" id="eOk">OK</button></div>`); $('#eOk').onclick = closeModal;
+  }
+});
+
+// ---------- start ----------
+renderTools(); changed();
+(async () => { let id = null; try { id = localStorage.getItem(LS.last); } catch (e) {} if (id) openProject(id); })();
+try {
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+    let reloaded = false; const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!had || reloaded) return; reloaded = true; location.reload(); });
+  }
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+} catch (e) {}
+}
+</script>
+</body>
+</html>
