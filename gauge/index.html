@@ -125,7 +125,7 @@ textarea{width:100%;min-height:200px;font:13px/1.4 ui-monospace,Menlo,monospace;
 <script>
 {
 const $ = s => document.querySelector(s);
-const APP_VERSION = 2;
+const APP_VERSION = 3;
 const LS = { last: 'framegauge.last.v1', prefs: 'framegauge.prefs.v1' };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -140,13 +140,16 @@ const STEPS = [
   { k: 'bar', n: 'Handlebar or base bar centre, at the stem', s: 'H' },
   { k: 'htTop', n: 'Steering axis, top (top of headset)', s: 'HT' },
   { k: 'htBot', n: 'Steering axis, bottom (fork crown)', s: 'HB' },
-  { k: 'pad', n: 'Forearm pad, middle of the support', s: 'P', tt: true },
-  { k: 'padFront', n: 'Forearm pad, front edge', s: 'PF', tt: true },
   { k: 'extTip', n: 'Extensions, front tip (incl. shifters)', s: 'E', tt: true },
-  { k: 'extHigh', n: 'Extensions, highest (or lowest) point', s: 'EH', tt: true, opt: true, why: 'Only if it is further from the pad height than the tip' },
+  { k: 'extHigh', n: 'Extensions, top (highest point)', s: 'ET', tt: true },
+  { k: 'padFront', n: 'Forearm pad, front edge', s: 'PF', tt: true },
+  { k: 'pad', n: 'Forearm pad, middle of the support', s: 'P', tt: true, opt: true, why: 'H is defined from the pad middle. Without this point the pad front is used' },
   { k: 'stTop', n: 'Seat tube, top centre', s: 'ST', opt: true, why: 'For seat tube angle and length' },
 ];
-const steps = () => STEPS.filter(s => !s.tt || (S.tt && (disc() === 'road' || disc() === 'track')));
+const isTT = () => S.tt && (disc() === 'road' || disc() === 'track');
+// Time trial bikes follow the jig order: BB, saddle tip, extension front and top, forearm pad; then the rest.
+const JIG = ['bb', 'nose', 'extTip', 'extHigh', 'padFront', 'pad'];
+const steps = () => isTT() ? [...JIG.map(k => STEPS.find(s => s.k === k)), ...STEPS.filter(s => !s.tt && !JIG.includes(s.k))] : STEPS.filter(s => !s.tt);
 // Art. 1.3.023 time trial limits by rider height category: E = extension reach, H = extension height.
 const HCAT = { 1: { n: 'Under 180 cm', E: 800, H: 100 }, 2: { n: '180–189.9 cm', E: 830, H: 120 }, 3: { n: '190 cm or taller', E: 850, H: 140 } };
 const TOOLS = {
@@ -276,12 +279,22 @@ function checks() {
     const c = HCAT[S.hcat] || HCAT[1], Emax = S.hclaim ? c.E : 750;
     add('1.3.023', 'Extension reach (E)', ['bb', 'extTip'], () => mm(al(sub(g.extTip, g.bb))), null, Emax, 'mm',
       `BB vertical to the extension tip. ${S.hclaim ? 'Height category ' + S.hcat + ' exemption' : 'Default limit: no height exemption claimed'}`);
-    add('1.3.023', 'Extension height (H)', ['pad', 'extTip'], () => k ? Math.max(...[g.extTip, g.extHigh].filter(Boolean).map(q => Math.abs(mm(up(sub(q, g.pad)))))) : null, null, c.H, 'mm',
-      `Middle of the forearm pad to the highest or lowest point of the extensions (category ${S.hcat})`);
+    const pk = g.pad ? 'pad' : 'padFront';
+    add('1.3.023', 'Extension height (H)', [pk, 'extTip', 'extHigh'], () => k ? Math.max(...[g.extTip, g.extHigh].map(q => Math.abs(mm(up(sub(q, g[pk])))))) : null, null, c.H, 'mm',
+      `${g.pad ? 'Middle' : 'Front'} of the forearm pad to the top or tip of the extensions, whichever is further (category ${S.hcat})`);
     add('1.3.023', 'Pad front to extension tip', ['padFront', 'extTip'], () => mm(al(sub(g.extTip, g.padFront))), 180, null, 'mm',
       'Horizontal, front of the forearm pad to the extension tip');
   }
   return out;
+}
+// Readings as the jig gives them: from the base mark on the BB centre, horizontal (+ ahead, − behind) and height above it.
+function jigRows() {
+  const g = S.geo; if (!g.bb) return [];
+  const H = horiz(), keys = isTT() ? ['nose', 'extTip', 'extHigh', 'padFront', 'pad'] : ['nose', 'bar'];
+  return keys.filter(k => g[k]).map(k => {
+    const v = sub(g[k], g.bb), x = dot(v, H.h), y = dot(v, H.u);
+    return [STEPS.find(s => s.k === k).n, (x < 0 ? fmtLen(-x) + ' behind' : fmtLen(x) + ' ahead'), fmtLen(y, true)];
+  });
 }
 function geometry() {
   const g = S.geo, H = horiz(), al = v => dot(v, H.h), up = v => dot(v, H.u), out = [];
@@ -577,6 +590,9 @@ function renderPanel() {
       <div class="dot">${s.s}</div><div class="l"><b>${s.n}</b>${s.opt ? `<span>Optional: ${s.why}</span>` : s.k === 'htTop' ? '<span>Mark the two axis points as far apart as you can</span>' : ''}</div>
       ${S.geo[s.k] ? `<button class="btn sm" data-clr="${s.k}" aria-label="Clear ${s.n}">Clear</button>` : ''}</div>`).join('')}
   </section>
+  <section><h3>Jig readings<span class="sp"></span><span class="muted">from BB centre</span></h3>
+    ${jigRows().map(([a, b, c]) => `<div class="row"><div class="l">${a}</div><div class="v">${b}<br><span class="muted">height ${c}</span></div></div>`).join('') || '<p class="muted" style="margin:0">Mark the BB centre, then the saddle tip' + (isTT() ? ', extension tip and top, and forearm pad front.' : '.') + '</p>'}
+  </section>
   <section><h3>Frame geometry</h3>
     ${geometry().map(([a, b]) => `<div class="row"><div class="l">${a}</div><div class="v">${b}</div></div>`).join('') || '<p class="muted" style="margin:0">Appears as you mark points.</p>'}
   </section>
@@ -693,6 +709,7 @@ function resultLines() {
   const L = [`${S.name || 'Bike'} · ${DISC[disc()]}${S.tt ? ` (TT, height category ${S.hcat}${S.hclaim ? ', exemption claimed' : ''})` : ''} · ${new Date().toLocaleString()}`];
   if (disc() === 'mtb') L.push('MTB: UCI 1.3.012–1.3.025 dimensions do not apply (Art. 1.3.011); reference only.');
   checks().forEach(c => L.push(`${({ pass: 'PASS ', warn: 'CHECK', fail: 'FAIL ', none: '  –  ' })[c.st]}  ${c.art}  ${c.n}: ${c.v}${c.lim ? ' (' + c.lim + ')' : ''}`));
+  const j = jigRows(); if (j.length) { L.push('Jig readings from BB centre:'); j.forEach(([a, b, c]) => L.push(`  ${a}: ${b}, height ${c}`)); }
   const g = geometry(); if (g.length) { L.push('Geometry:'); g.forEach(([a, b]) => L.push(`  ${a}: ${b}`)); }
   if (S.items.length) { L.push('Measurements:'); S.items.forEach(i => L.push(`  ${i.name}: ${itemValue(i)}`)); }
   L.push(S.scale ? `Scale: ${fmtLen(dist(...S.scale.pts))} reference` : 'No scale set: lengths in photo pixels');
