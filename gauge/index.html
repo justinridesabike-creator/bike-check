@@ -125,7 +125,7 @@ textarea{width:100%;min-height:200px;font:13px/1.4 ui-monospace,Menlo,monospace;
 <script>
 {
 const $ = s => document.querySelector(s);
-const APP_VERSION = 3;
+const APP_VERSION = 4;
 const LS = { last: 'framegauge.last.v1', prefs: 'framegauge.prefs.v1' };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -143,7 +143,7 @@ const STEPS = [
   { k: 'extTip', n: 'Extensions, front tip (incl. shifters)', s: 'E', tt: true },
   { k: 'extHigh', n: 'Extensions, top (highest point)', s: 'ET', tt: true },
   { k: 'padFront', n: 'Forearm pad, front edge', s: 'PF', tt: true },
-  { k: 'pad', n: 'Forearm pad, middle of the support', s: 'P', tt: true, opt: true, why: 'H is defined from the pad middle. Without this point the pad front is used' },
+  { k: 'pad', n: 'Forearm pad, middle of the support', s: 'P', tt: true },
   { k: 'stTop', n: 'Seat tube, top centre', s: 'ST', opt: true, why: 'For seat tube angle and length' },
 ];
 const isTT = () => S.tt && (disc() === 'road' || disc() === 'track');
@@ -279,9 +279,8 @@ function checks() {
     const c = HCAT[S.hcat] || HCAT[1], Emax = S.hclaim ? c.E : 750;
     add('1.3.023', 'Extension reach (E)', ['bb', 'extTip'], () => mm(al(sub(g.extTip, g.bb))), null, Emax, 'mm',
       `BB vertical to the extension tip. ${S.hclaim ? 'Height category ' + S.hcat + ' exemption' : 'Default limit: no height exemption claimed'}`);
-    const pk = g.pad ? 'pad' : 'padFront';
-    add('1.3.023', 'Extension height (H)', [pk, 'extTip', 'extHigh'], () => k ? Math.max(...[g.extTip, g.extHigh].map(q => Math.abs(mm(up(sub(q, g[pk])))))) : null, null, c.H, 'mm',
-      `${g.pad ? 'Middle' : 'Front'} of the forearm pad to the top or tip of the extensions, whichever is further (category ${S.hcat})`);
+    add('1.3.023', 'Extension height (H)', ['pad', 'extTip', 'extHigh'], () => k ? Math.max(...[g.extTip, g.extHigh].map(q => Math.abs(mm(up(sub(q, g.pad)))))) : null, null, c.H, 'mm',
+      `Middle of the forearm pad to the top or tip of the extensions, whichever is further (category ${S.hcat})`);
     add('1.3.023', 'Pad front to extension tip', ['padFront', 'extTip'], () => mm(al(sub(g.extTip, g.padFront))), 180, null, 'mm',
       'Horizontal, front of the forearm pad to the extension tip');
   }
